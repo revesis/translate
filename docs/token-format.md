@@ -39,11 +39,12 @@ Written by program instructions, three tokens each, `[op, sourceField, tokenFiel
 The op set is stable per build family; the **source field ids rotate per run**, so the template is
 constant while the ids are not.
 
-Measured on build rvBDnlUB (section 111): the token head is
+Measured on build rvBDnlUB (sections 111, 114): the token head is
 `[nonce0, nonce1, b8, nonce1, v4, d0, 00, 00, 6f, 43, 22, ec, 5d, 43, 25, f6, ...]` - byte 3
 repeats nonce[1], byte 5 onward is a build-baked constant group (identical across loads and UAs,
-zero environment reads behind it), byte 4 varies per mint. The constants rotate per build family,
-not per load.
+zero environment reads behind it), byte 4 varies per mint. The keystream seed (field 423,
+read at the emitter) is likewise build-baked: `[0, -564503837, -455607492]` on rvBDnlUB,
+identical across mints. The constants rotate per build family, not per load.
 
 The 8-byte marker `00 06 0b 77 65 eb 2b 77` is not a prefix constant: it is emitted as three separate
 chunks (sections 37, 38).
@@ -109,6 +110,10 @@ argument that is not the instance).
    `GMT+0900 (Japan ` and `Linux x86_64`; the exception collector `V_` never runs in a trusted mint,
    so the byte budget in field 468 is not the payload. The record is plain in the field and encrypted
    in the token.
-4. A pure-offline mint: the head template and the records are now specified, and section 57-61 run the
-   VM itself in Node without a browser - the first 90 bytes of that token are a trusted token's. What
-   is missing is the program's full instruction sequence in a synthetic realm (section 61).
+4. A pure-offline mint: the head template and the records are specified, sections
+   57-61 run the VM itself in Node, and sections 111/114 show the authenticated
+   skeleton (head constants + keystream seed `[0, -564503837, -455607492]` on
+   rvBDnlUB) is build-baked and capturable with no VM. What a mint still produces
+   that an offline builder cannot is the per-mint record content (the mining
+   transcript's environment-derived bytes); replaying captured records around a
+   fresh nonce is section 54's experiment - one live request, undecided.

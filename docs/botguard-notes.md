@@ -4713,3 +4713,39 @@ emitter's definition name from its sentinel text, find its call sites, arm
 there). It is not done here because the route it enables - the offline minter
 - itself needs the one live request (section 54's experiment) before capture
 effort pays off; that request awaits explicit approval.
+
+## 114. The seed is captured and it is deterministic: the token's authenticated
+constants are build-baked end to end (item 3's capture closed)
+
+`probe_seed.py` now arms the right site: the emitter's *definition* lives in a
+small eval'd snippet (598 chars, its own script id), while the frame program
+carries inlined copies where a pause shows the wrapper's frame (`F` unbound -
+the earlier failures). Arming the definition and reading the paused frame's own
+`F` (the emitter's parameter = the core) captures the seed:
+
+```
+seed captured: {"seed_type":"object","seed_len":3,
+                "seed_head":[0,-564503837,-455607492], ...}
+```
+
+That is exactly the emitter's `J=[0,0,O[1],O[2]]` shape: the keystream seed is
+**[0, -564503837, -455607492]** - two 32-bit values. Three mints, identical
+values. So the seed is mint-independent, like the head constants (section 111):
+
+| token material | provenance | per-mint? |
+| --- | --- | --- |
+| head bytes 5-15+ | build-baked (section 111) | no |
+| keystream seed (field 423) | build-baked, captured at the emitter | no |
+| nonce(2), byte 4, tag-23 bulk | RNG | yes |
+| record payloads (the mining transcript etc.) | the VM's environment probes | per-mint content |
+
+The capture itself degrades the mint (2940 chars, the pause timing - section
+106's regime), which does not matter for the seed's value: it is constant.
+
+What this completes: the authenticated skeleton of a token - head constants +
+keystream seed - is fully known offline for this build family, with zero VM and
+zero browser. What an offline minter still needs is the per-mint record content
+(the mining transcript's environment-derived bytes), which is what the VM
+computes; replaying a captured record set with a fresh nonce/RNG is exactly
+section 54's experiment, and it remains the one undecided step: a single live
+request, awaiting explicit approval.

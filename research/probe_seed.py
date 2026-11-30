@@ -1,14 +1,13 @@
-"""Capture the token-keystream seed (field 423) from a trusted mint, at a pause.
+"""Capture the token-keystream seed (field 423) from a mint, at the emitter.
 
 Section 112 read the emitter's eval: the guarded records are XORed with a per-block
 keystream whose seed is `O = a(423, F)` - field 423's content, VM-internal state.
-A pristine mint drains the seed before btoa, so the capture must happen during the
-mint. Three windows were tried (section 113): btoa (drained closure wrapper), the
-emitter's entry (inlined into a wrapper per load; the core is a closure local,
-unreachable by name), and the writer guard (the core is not among the writer's
-arguments on this load). The remaining window is the emitter's CALL SITE, where
-the core is a calling-frame argument; this probe arms the writer guard today and
-is the starting point for that arming.
+The emitter's definition lives in a small eval'd snippet (its own script id); the
+frame program carries inlined copies where a pause shows the wrapper's frame (F
+unbound). Arming the definition and reading the paused frame's own `F` - the
+emitter's parameter, which is the core - captures the seed, measured deterministic
+across mints (section 114). The mint degrades while paused (the pause timing);
+that does not matter for the seed's value.
 
     python3 research/probe_seed.py --material /tmp/bgbuild_now/material.json --out /tmp/bg-seed
 """
@@ -47,17 +46,11 @@ def tok_bytes(tok: str) -> bytes:
 SEED_JS = """
 (function(){
   var out = {};
-  // the writer's parameters rotate per load; find the core by shape (its field
-  // table is an array of wrapper objects) among all of them
-  var F = null;
-  for (var i = 0; i < arguments.length; i++) {
-    try {
-      var o = arguments[i];
-      if (o && typeof o === 'object' && o.j && Array.isArray(o.j)) { F = o; break; }
-    } catch (e) {}
-  }
-  if (!F && typeof this === 'object' && this.j && Array.isArray(this.j)) F = this;
-  if (!F) { out.err = 'no core among ' + arguments.length + ' args'; return JSON.stringify(out); }
+  // F is the paused frame's own binding: the emitter's parameter when the pause
+  // is in the emitter itself (the definition, not an inlined copy), undefined
+  // in a wrapper's frame - which is how the two are told apart.
+  if (typeof F === 'undefined') { out.err = 'F undefined (wrapper frame)'; return JSON.stringify(out); }
+  if (!F || typeof F !== 'object' || !F.j || !Array.isArray(F.j)) { out.err = 'F is not the core'; return JSON.stringify(out); }
   try {
     var seed = a(%s, F);
     out.seed_type = typeof seed;
@@ -93,6 +86,39 @@ class SeedProbe(F468):
         self.seed_id = "423"
         self.captured = None
 
+    async def _arm_text(self, sid, src, text, site, variables, limit=2):
+        """Arm the first `limit` *code* occurrences of `text`; log the data-only ones and move on.
+
+        Tighter column pick than F468's (col-40): on a small eval'd snippet the loose
+        pick snaps to the script's prologue, which pauses in the eval machinery rather
+        than in the function the text belongs to."""
+        made = 0
+        for off in [m.start() for m in re.finditer(re.escape(text), src)]:
+            line, col = line_col(src, off)
+            cols = await self._possible(sid, line, col)
+            if not cols:
+                self.armed.append({"site": site, "scriptId": sid, "line": line, "col": col,
+                                   "skipped": "text is data, not code"})
+                continue
+            pick = next((c for c in cols if c >= col - 5), cols[0])
+            try:
+                r = await self._raw("Debugger.setBreakpoint", location={
+                    "scriptId": sid, "lineNumber": line, "columnNumber": pick})
+            except Exception as e:  # noqa: BLE001
+                self.armed.append({"site": site, "scriptId": sid, "line": line, "col": pick,
+                                   "err": str(e)[:60]})
+                continue
+            bid = r.get("breakpointId")
+            if bid:
+                self.sites[bid] = {"site": site, "sid": sid, "vars": variables}
+            self.armed.append({"site": site, "scriptId": sid, "line": line, "text_col": col,
+                               "col": pick, "id": bid, "actual": r.get("actualLocation")})
+            self.log("armed %-18s script %-3s text %s:%s -> code %s" % (site, sid, line, col, pick))
+            made += 1
+            if made >= limit:
+                break
+        return made
+
     async def _arm(self, sid):
         if sid in self.seen:
             return
@@ -106,24 +132,31 @@ class SeedProbe(F468):
         except Exception as e:  # noqa: BLE001
             meta["err"] = "source: " + str(e)[:60]
             return
-        if "function(k){return eval(k)}" not in src:
-            meta["not_vm"] = "no eval wrapper"
-            return
+        # the emitter's definition lives in an eval'd snippet (its own script),
+        # while the frame program carries inlined copies - scan every script, the
+        # pause itself tells the definition (F = the core) from a copy (no F).
         # the ids the emitter guards on, from the writer guard in the same script
         g = re.search(r"([A-Za-z_$][\w$]*)==(\d+)\|\|\1==(\d+)\|\|\1==(\d+)", src)
         if g:
             self.guard_ids = [g.group(2), g.group(3), g.group(4)]
             meta["guard_ids"] = self.guard_ids
         made = 0
-        if self.guard_ids:
-            # the writer guard: its second parameter IS the core, so the seed is
-            # readable there (the emitter itself is inlined into a wrapper on this
-            # build, which leaves the core out of reach of a breakpoint pause)
-            var = g.group(1) if g else "y"
-            text = "%s==%s||%s==%s||%s==%s" % (var, self.guard_ids[0], var, self.guard_ids[1],
-                                             var, self.guard_ids[2])
-            made = await self._arm_text(sid, src, text, "seed#%s" % sid, {}, limit=1)
-            meta["emit"] = {"via": "writer guard", "ids": self.guard_ids}
+        # the emitter's definition lives in a small eval'd snippet; the frame
+        # program carries inlined copies where a pause shows the wrapper's frame
+        # (F unbound). Arm the definition, not the copies.
+        if len(src) > 2000:
+            meta["skipped"] = "big script: inlined copies only"
+            return
+        for m in RE_EMIT.finditer(src):
+            sm = re.search(r"[, (]a\((\d+)\s*,\s*F\)", src[m.start(): m.start() + 900])
+            if sm:
+                self.seed_id = sm.group(1)
+            n = await self._arm_text(sid, src, m.group(0), "seed#%s" % sid, {}, limit=1)
+            made += n
+            meta.setdefault("emit_sites", []).append(m.start())
+            if os.environ.get("BG_DUMP_SRC") and m:
+                os.makedirs(os.environ["BG_DUMP_SRC"], exist_ok=True)
+                open(os.path.join(os.environ["BG_DUMP_SRC"], "emit-%s-%d.js" % (sid, m.start())), "w").write(src)
         meta["armed"] = made
 
     async def _pause_body(self, p):
@@ -144,6 +177,8 @@ class SeedProbe(F468):
             r = await self._eval(cfid, SEED_JS % (self.seed_id,))
             if '"err"' in str(r):
                 # a call that did not pass the core; keep the breakpoint for the next hit
+                if self.bad_hits <= 3:
+                    self.log("bad hit %d: %s" % (self.bad_hits, str(r)[:120]))
                 if self.bad_hits >= 50:
                     self.log("giving up after %d bad hits" % self.bad_hits)
                     try:

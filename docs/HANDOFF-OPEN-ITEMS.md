@@ -2,9 +2,9 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-113 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99
-tail, low value) and 3 (mechanism read, section 112; seed capture state in 113; the
-confirming live request awaits approval).
+(97-114 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99
+tail, low value) and 3 (mechanism read 112, seed captured 114; the confirming live
+request awaits approval).
 
 ## The target, and where it stands
 
@@ -156,7 +156,7 @@ constants" is falsified: constants rotate per build family (the older build's
 marker `00 06 0b 77 65 eb 2b 77` vs this build's), not per load. Byte 4 varies
 per mint (not UA-derived); its entropy source is unnamed and low-value.
 
-## Item 3 - the authentication construction (mechanism read, section 112; one live request pending)
+## Item 3 - the authentication construction (mechanism read 112, seed captured 114; one live request pending)
 
 Mechanism, from the emitter's own eval (`[EVALSM]` on the build host's d8): the guarded
 records (ids 208/357/497 = rotated 277/473/474) are XORed byte-wise with a per-block
@@ -167,11 +167,13 @@ So offline minting needs a one-time trusted capture of the seed field (the emitt
 and fresh bulk. The decisive confirmation is section 54's experiment - send that assembled
 token once - a LIVE request, not yet made: it needs explicit user approval.
 
-Capture state (section 113): at btoa the seed is a drained closure wrapper; at the
-emitter's entry the code is inlined into a wrapper whose closure locals hold the core
-(unreachable by name); the writer's args do not carry it either. The remaining window
-is the emitter's CALL SITE (there the core is a calling-frame argument) - one more
-structural arming step, deferred until the live request is approved.
+Capture state (section 114): **SOLVED** - the seed is `[0, -564503837, -455607492]`
+on build rvBDnlUB, deterministic across mints, captured by arming the emitter's
+definition snippet (a small eval'd script; the frame program's copies pause in the
+wrapper's frame instead). The authenticated skeleton (head constants + seed) is
+now fully known offline. What an offline minter still needs is the per-mint
+record content; replaying captured records with a fresh nonce/RNG is section 54's
+experiment - one live request, awaiting explicit approval.
 
 ## Tool inventory (adds to the old list)
 
@@ -187,7 +189,7 @@ structural arming step, deferred until the live request is approved.
 | `research/probe_jlast.py` | accessor trap on the core's self-slot: every write incl. fast-path, but the mint breaks (VM notices the property kind) |
 | `research/probe_jw.py` | one mint through instrumented Chrome with `BG_JWRITE=1` only: slow-path self-slot writes with writer frames, mint completes |
 | `research/probe_head.py` | btoa hook in every execution context: head bytes + deep VM field dump (item 2) + seed-field read (item 3) |
-| `research/probe_seed.py` | seed capture at the emitter/writer pause - blocked per load 113; the call site is the remaining window |
+| `research/probe_seed.py` | arms the emitter's definition snippet; captures the keystream seed at the emitter (works, section 114) |
 | `d8_mint.js` + `[EVALSM]` | the VM's own evals in full on the build host - the emitter `Wu`, the keystream seed, the RNG filler, all at source (item 3) |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |
 
