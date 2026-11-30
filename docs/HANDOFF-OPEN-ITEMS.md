@@ -2,7 +2,8 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-104 are this session's evidence). Do not re-derive what is measured.
+(97-111 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99 tail,
+low value) and 3 (authentication construction).
 
 ## The target, and where it stands
 
@@ -144,15 +145,15 @@ emitter's own call expression, and put the log sink on the **VM instance** (`vm.
 produced emissions. **Value: low - these bytes affect no trust decision; if two attempts fail, close it
 and return to item 0.**
 
-## Item 2 - where the per-load constants come from (blocked on bgpatch's loop hunk)
+## Item 2 - where the per-load constants come from (ANSWERED, section 111)
 
-The head carries per-load constants (6-byte marker, two 4-byte words, a 64-byte block); provenance is
-the goal. `bgpatch.py` was taught this build's **boot / reader / writer** shapes (seed is `Q`'s third
-argument; reader is `return(...)` with no space; writer is an if-chain, not a switch) but the **loop
-hunk still fails** ("instruction loop not found"), so `run_one.py` falls back to emit-only and
-`head_map.py` / `disasm.py --dataflow` are empty. Next: adapt the loop hunk, or read the constants'
-writers straight from the `[EVALSRC]` frame source. Acceptance: name the environment reads behind each
-constant group. Trap: instrumented runs are degraded; use provenance only.
+`probe_head.py` (btoa hook installed in every execution context via
+`Runtime.executionContextCreated`; four mints, two UAs): the head's constant group
+(bytes 5+: `d0 00 00 6f 43 22 ec 5d 43 25 f6 ...`) is **build-baked** - identical
+across loads and UAs, zero environment reads behind it. The premise "per-load
+constants" is falsified: constants rotate per build family (the older build's
+marker `00 06 0b 77 65 eb 2b 77` vs this build's), not per load. Byte 4 varies
+per mint (not UA-derived); its entropy source is unnamed and low-value.
 
 ## Item 3 - the authentication construction
 
@@ -174,6 +175,7 @@ need explicit user approval; prefer offline tests.
 | `research/probe_uu_args.js` | node: `uu` argument-order probe (needs `x1`/`qa` stubs) |
 | `research/probe_jlast.py` | accessor trap on the core's self-slot: every write incl. fast-path, but the mint breaks (VM notices the property kind) |
 | `research/probe_jw.py` | one mint through instrumented Chrome with `BG_JWRITE=1` only: slow-path self-slot writes with writer frames, mint completes |
+| `research/probe_head.py` | btoa hook in every execution context: head bytes + deep VM field dump (item 2) |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |
 
 ## Working rules

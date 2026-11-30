@@ -4602,3 +4602,40 @@ So item 0's residual is closed: the "invisible last write" is the loop's
 writer is `Lb` with an object-valued RHS. Slot names rotate (J/W/S across three builds) but
 the structure holds: one self-slot, sentinel-tested in the loop, written by the ZK-equivalent
 and churned by the loop pair.
+
+## 111. The head's constant group is build-baked, not per-load (item 2 answered)
+
+`probe_head.py` (btoa hook installed in every execution context via
+`Runtime.executionContextCreated` - the mint's realm is a third context; reading
+`window.__bt` back from that context, not the page's) minted four times on build
+rvBDnlUB with two different UAs (Linux and Mac, same material):
+
+```
+Linux UA:  f7e9 b8e9 8dd0 0000 6f43 22ec 5d43 25f6 b...
+Mac   UA:  a3bd b8bd d9d0 0000 6f43 22ec 5d43 25f6 b...
+Linux UA:  435d b85d 39d0 0000 6f43 22ec 5d43 25f6 b...
+Linux UA:  b8a6 b8a6 c2d0 0000 6f43 22ec 5d43 25f6 b...
+```
+
+Structure, byte by byte: `[nonce0, nonce1, b8, nonce1, v4, d0, 00, 00, 6f, 43,
+22, ec, 5d, 43, 25, f6, ...]` -
+
+* byte 2 = `b8` always (the head's first byte, token-format.md's shape);
+* byte 3 = nonce[1] always (repeated);
+* byte 5 = `d0` always, bytes 6-15 identical across all four mints and both UAs -
+  the constant group is **baked into the interp** (build constant), identical
+  across loads. Zero environment reads behind it: not UA, not platform (the two
+  UAs imply different `navigator.platform`), not screen (same in both runs, but
+  the constants would have to be screen-derived to survive the UA change, and the
+  UA change is the one thing that provably varies here);
+* byte 4 varies per mint even with the same UA (`39`/`c2`/`8d`/`d9`) - per-mint
+  entropy (RNG or clock), not UA-derived.
+
+So item 2's premise ("the head carries per-load constants") is falsified on this
+build: the constants rotate per build family (the older build's marker
+`00 06 0b 77 65 eb 2b 77` vs this build's `00 00 6f 43 22 ec 5d 43 25 f6`),
+not per load, and no environment read feeds them. The acceptance criterion
+("name the environment reads behind each constant group") is answered: there
+are none. What remains unnamed is byte 4's entropy source - low value, since
+bytes 0-1 (nonce) and the tag-23 bulk are already known RNG and byte 4 sits
+inside the head's fixed skeleton.

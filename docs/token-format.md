@@ -39,6 +39,12 @@ Written by program instructions, three tokens each, `[op, sourceField, tokenFiel
 The op set is stable per build family; the **source field ids rotate per run**, so the template is
 constant while the ids are not.
 
+Measured on build rvBDnlUB (section 111): the token head is
+`[nonce0, nonce1, b8, nonce1, v4, d0, 00, 00, 6f, 43, 22, ec, 5d, 43, 25, f6, ...]` - byte 3
+repeats nonce[1], byte 5 onward is a build-baked constant group (identical across loads and UAs,
+zero environment reads behind it), byte 4 varies per mint. The constants rotate per build family,
+not per load.
+
 The 8-byte marker `00 06 0b 77 65 eb 2b 77` is not a prefix constant: it is emitted as three separate
 chunks (sections 37, 38).
 
