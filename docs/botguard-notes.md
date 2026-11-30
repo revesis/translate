@@ -4683,7 +4683,33 @@ So the authentication construction is: a per-block keystream from `Nj` seeded wi
 at mint time - inside the VM instance. That is section 54's finding made mechanistic: an
 offline minter is feasible with a **one-time trusted capture of the seed field** (plus the
 head constants, section 111), a fresh nonce and fresh bulk; the decisive live request
-(section 54's experiment) is what would confirm it, and it needs explicit approval. A
-pristine mint drains most fields before btoa, so the capture must read field 423 at the
-right moment - the emitter's own `O=a(423,F)` is that moment, and it is one eval-level hook
-away.
+(section 54's experiment) is what would confirm it, and it needs explicit approval. The
+capture itself proved harder than that sentence suggests - section 113.
+
+## 113. Seed capture: the field is a closure wrapper, drained by btoa; the emitter
+moment is the only window and it is inlined per load (state for item 3)
+
+Three capture attempts for the keystream seed (field 423, section 112), all
+measured:
+
+* **btoa moment** (`probe_head.py` extended): field 423 at encode time is an
+  object with keys `["create","concat"]` - the closure wrapper section 108
+  documented (`Y.create = function(){return x}`), and `create()` returns
+  `undefined` there: the emitter already consumed the seed. The value exists
+  only during the mint.
+* **emitter entry** (`probe_seed.py`, arm at the emitter's sentinel text
+  `F.W==F)for(D=t(F,z)`): the breakpoint lands in a wrapper function (GN on
+  this load) - the emitter is inlined into it per load, the wrapper takes no
+  arguments, and the core is one of its closure locals: unreachable by name
+  from a pause. 50 hits, zero captures, mint still completes (1423 chars).
+* **writer guard** (arm at `y==318||y==208||y==363`): the writer's parameters
+  do not carry the core on this load either (50 hits, `arguments` holds no
+  object with a `j` table, `this` neither).
+
+What this leaves: the seed is capturable only at the emitter's call site -
+pause where the emitter is *called*, because there the core is an argument of
+the calling frame. Deriving that site is one more structural step (take the
+emitter's definition name from its sentinel text, find its call sites, arm
+there). It is not done here because the route it enables - the offline minter
+- itself needs the one live request (section 54's experiment) before capture
+effort pays off; that request awaits explicit approval.

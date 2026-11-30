@@ -38,6 +38,35 @@ HOOK = r"""(function(){
         try { selfs.push(frames[i].getThis()); } catch (e) { selfs.push(null); }
       }
       window.__bt.push({len: String(s).length, s: String(s), selfs: selfs});
+      // the keystream seed (field 423 on build rvBDnlUB): read it at encode time,
+      // when the emitter has just consumed it and the mint is over
+      var seed = null;
+      for (var i = 0; i < selfs.length && !seed; i++) {
+        try {
+          var o = selfs[i];
+          if (!o || typeof o !== 'object' || !o.j) continue;
+          var t = o.j[423];
+          if (t) {
+            var row = {id: 423, type: typeof t};
+            try {
+              if (typeof t === 'object') {
+                row.keys = Object.getOwnPropertyNames(t).slice(0, 12);
+                if (typeof t.create === 'function') {
+                  var px = t.create();
+                  row.create_type = typeof px;
+                  if (px && typeof px === 'object') {
+                    row.create_len = px.length;
+                    row.create_head = Array.prototype.slice.call(px, 0, 24);
+                  } else row.create_value = String(px);
+                }
+                try { row.proto_len = t.prototype && t.prototype.length; } catch (e) {}
+              } else row.value = String(t);
+            } catch (e) { row.err = String(e); }
+            seed = row;
+          }
+        } catch (e) {}
+      }
+      window.__seed = seed;
     } catch (e) {}
     return orig.apply(this, arguments);
   };
@@ -176,6 +205,16 @@ async def run(material_path: str, out: str, port: int, chrome: str, ua: str) -> 
                 val = (d.get("result") or {}).get("value")
                 if val:
                     dump = json.loads(val)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                s = await asyncio.wait_for(
+                    cs.send("Runtime.evaluate",
+                             expression="JSON.stringify(window.__seed||null)",
+                             contextId=cid, returnByValue=True), timeout=30)
+                sval = (s.get("result") or {}).get("value")
+                if sval and sval != "null":
+                    print("SEED:", sval[:400])
             except Exception:  # noqa: BLE001
                 pass
         os.makedirs(out, exist_ok=True)
