@@ -4639,3 +4639,51 @@ not per load, and no environment read feeds them. The acceptance criterion
 are none. What remains unnamed is byte 4's entropy source - low value, since
 bytes 0-1 (nonce) and the tag-23 bulk are already known RNG and byte 4 sits
 inside the head's fixed skeleton.
+
+## 112. The emitter's construction: the token-field keystream is seeded from a VM-internal field (item 3)
+
+`[EVALSM]` on the build host's d8 (same material) dumps the VM's own evals in full; the
+emitter is one of them. Read verbatim (names are this build's):
+
+```js
+Wu=function(y,F,z,p,O,u,D,E,X){
+  if(F.W==F)                       // receiver is the core (the sentinel test again)
+    for(D=t(F,z),
+      z==208||z==357||z==497 ?      // the guarded ids: rotated 277/473/474
+      (X=function(Q,T,H,g,n,J,M,U,S,c){
+        for(c=(U=65,20);;)try{
+          if(U==8)break;
+          else if(U==44)U=D.ER!=M?82:75;              // block rollover
+          else if(U==75)D.push((H=D.cE[7-~n+~(n|7)],(H|Q)+~(H&Q)- -1)),U=8;   // emit keystream^payload
+          else if(U==82){D.ER=M,T=(g=M<<3,...),J=[0,0,O[1],O[2]],
+                   D.cE=Nj(16,J,8,ps(57,8,T,D),ps(56,8,(T|0)+4,D)),U=75}    // refill keystream
+          else if(U==65){n=D.length,M=...,U=44}
+        }catch(f){...}
+      }, O=a(423,F))                // <-- the seed: field 423's content
+      : X=function(Q){D.push(Q)},   // unguarded ids: plain copy
+      p&&X(p&255),                  // the flag byte
+      u=0,E=y.length;u<E;u++)X(y[u])
+}
+```
+
+Three facts close item 3's mechanism:
+
+* the per-block keystream is `Nj(16, J=[0,0,O[1],O[2]], 8, ps(57,8,T,D), ps(56,8,(T|0)+4,D))`
+  where **`O = a(423, F)` is field 423's content** - VM-internal state, not public material;
+  `Nj` is the same generator TN uses for the program stream (`H^=F.po[J&T]`);
+* each emitted byte is `(H|Q)+~(H&Q)- -1` = **keystream byte XOR payload byte**, H read from
+  the refilled `D.cE`, Q the payload byte - so the token's guarded records are encrypted with
+  a keystream whose seed is a field the VM writes during the mint;
+* the unguarded ids (the head ops, tag 117 etc.) are plain copies (`X=function(Q){D.push(Q)}`),
+  and `uC` (the tag-23 builder) is `F.push(Math.random()*255|0)` - the RNG filler, confirmed
+  at source.
+
+So the authentication construction is: a per-block keystream from `Nj` seeded with VM state
+(field 423), XORed over the guarded records. Reproducing it offline needs field 423's value
+at mint time - inside the VM instance. That is section 54's finding made mechanistic: an
+offline minter is feasible with a **one-time trusted capture of the seed field** (plus the
+head constants, section 111), a fresh nonce and fresh bulk; the decisive live request
+(section 54's experiment) is what would confirm it, and it needs explicit approval. A
+pristine mint drains most fields before btoa, so the capture must read field 423 at the
+right moment - the emitter's own `O=a(423,F)` is that moment, and it is one eval-level hook
+away.

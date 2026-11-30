@@ -2,8 +2,8 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-111 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99 tail,
-low value) and 3 (authentication construction).
+(97-112 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99
+tail, low value) and 3 (mechanism read, section 112; the confirming live request awaits approval).
 
 ## The target, and where it stands
 
@@ -155,12 +155,16 @@ constants" is falsified: constants rotate per build family (the older build's
 marker `00 06 0b 77 65 eb 2b 77` vs this build's), not per load. Byte 4 varies
 per mint (not UA-derived); its entropy source is unnamed and low-value.
 
-## Item 3 - the authentication construction
+## Item 3 - the authentication construction (mechanism read, section 112; one live request pending)
 
-Unchanged. Emitters XOR only fields 277/473/474 with a per-block keystream; editing any one byte of a
-trusted token loses the OCR (sections 53-56). Open: reproduce the MAC/keystream offline against a
-captured token, or prove it needs key material only inside the VM instance (`hq`/`Tu`). Live requests
-need explicit user approval; prefer offline tests.
+Mechanism, from the emitter's own eval (`[EVALSM]` on the build host's d8): the guarded
+records (ids 208/357/497 = rotated 277/473/474) are XORed byte-wise with a per-block
+keystream `Nj(16, [0,0, seed[1], seed[2]], 8, ...)` whose **seed is field 423's content -
+VM-internal state**. Unguarded ids are plain copies; tag-23 bulk is `Math.random()*255|0`.
+So offline minting needs a one-time trusted capture of the seed field (the emitter's
+`O=a(423,F)` is the capture moment) plus the head constants (section 111), a fresh nonce
+and fresh bulk. The decisive confirmation is section 54's experiment - send that assembled
+token once - a LIVE request, not yet made: it needs explicit user approval.
 
 ## Tool inventory (adds to the old list)
 
@@ -176,6 +180,7 @@ need explicit user approval; prefer offline tests.
 | `research/probe_jlast.py` | accessor trap on the core's self-slot: every write incl. fast-path, but the mint breaks (VM notices the property kind) |
 | `research/probe_jw.py` | one mint through instrumented Chrome with `BG_JWRITE=1` only: slow-path self-slot writes with writer frames, mint completes |
 | `research/probe_head.py` | btoa hook in every execution context: head bytes + deep VM field dump (item 2) |
+| `d8_mint.js` + `[EVALSM]` | the VM's own evals in full on the build host - the emitter `Wu`, the keystream seed, the RNG filler, all at source (item 3) |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |
 
 ## Working rules
