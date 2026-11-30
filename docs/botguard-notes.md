@@ -4565,3 +4565,40 @@ What is robust:
 * The last write to `J` is often invisible: an IC fast-path store to an existing property bypasses
   `Object::SetProperty`, so `[JWRITE]` cannot see it.
 
+
+## 110. The invisible writes, caught: the loop pair is fast-path; the slow-path writer is `Lb` (2026-11-30 build rvBDnlUB)
+
+The 2026-11-20 build's names are all rotated on this build (fetched fresh, interp 66424 B):
+the self-slot is **`W`** (was `J`), the field table is **`j`** (was `Y`), the program stream is
+`JR`, the constructor is `gJ` (called from `JT`), the main loop dispatches on `H` with the
+sentinel test `H==42)H=D.W==D?40:35`, and its save/restore pair is `S=this.W,this.W=this` /
+`this.W=S`. The writer guard ids rotated too (`y==318||y==208||y==363||...`). probe_j's old
+anchors are dead on this build; probe_jlast derives them structurally (single-char
+self-assignment `X.<slot>=X`, loop pair, eval-wrapper presence).
+
+**The frame program runs in its own realm.** proof: the accessor trap's log sat in the frame
+realm's `globalThis.__jwlog` (1176 entries) while the page realm's stayed empty; the DOM is
+shared, so `document.body` is the cross-realm log sink.
+
+**The accessor trap works but breaks the mint.** `Object.defineProperty(core, 'W', {get,set})`
+installed at the constructor makes every later W store go through the setter (the all-writes
+channel - this is what catches the IC fast-path stores), but the mint then dies
+deterministically: token `E:Cannot read properties of undefined (reading 'length'/'push')`,
+`[ERRLOC] len=1614 line=30/34` - a 1614-char eval'd snippet reading undefined. The VM notices
+its self-slot stopped being a data property. One run got far enough to write W **1176 times**
+before dying: W is written O(1000) times per mint, dominated by the loop's save/restore pair.
+
+**The slow-path channel on a completing mint** ([JWRITE] generalized to single-char keys +
+receiver carrying >=2 JSArray properties, map-cached; `research/probe_jw.py`, mint completes
+at 1407 chars): exactly two W writes on the core, both
+`key=W val=obj <- Lb <- xv <- tT <- PS <- Q4 <- TX <- gJ`. `Lb` is the ZK-equivalent - its
+text is `O.W=((O.A+=(Q=(E=...),Q)>>14>0,O.h)&&(O.h^=(O.A+1>>2)*(Q<<2)),O.A+1>>2!=0)||O.W,...`
+so W is re-assigned an object-valued expression (`...||O.W` - its own previous value when the
+counter test fails). The constructor's `O.W=O` and the loop pair never appear: they are IC
+fast-path stores, confirming ﾧ107's caveat at engine level on a mint that completes.
+
+So item 0's residual is closed: the "invisible last write" is the loop's
+`S=this.W,this.W=this` / `this.W=S` pair (fast path, ~O(1000)/mint), and the slow-path
+writer is `Lb` with an object-valued RHS. Slot names rotate (J/W/S across three builds) but
+the structure holds: one self-slot, sentinel-tested in the loop, written by the ZK-equivalent
+and churned by the loop pair.

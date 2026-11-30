@@ -117,9 +117,17 @@ the PC - that is the mechanism of all six errors.
 a lighter instrument and a far less degraded path (~11 loop frames vs ~29000). The later value of `J`
 tracks the degradation level, not the realm.
 
-**Next:** the last write to `J` is invisible - an IC fast-path store to an existing property bypasses
-`Object::SetProperty`, so `[JWRITE]` cannot see it. Catching it means hooking the store IC, not the
-property layer.
+**Closed (section 110, 2026-11-30 build rvBDnlUB).** The invisible writes are the loop's
+save/restore pair (`S=this.W,this.W=this` / `this.W=S` on this build; `a==71`/`a==42` on the
+older one) - IC fast-path stores, ~O(1000)/mint, invisible to `Object::SetProperty`. The
+slow-path writer is the ZK-equivalent (`Lb` on this build) with an object-valued RHS. Slot
+names rotate per build (J / W / S measured); the structure holds. Two new tools:
+`research/probe_jlast.py` (accessor trap on the self-slot - catches every write but breaks
+the mint: the VM notices its self-slot stopped being a data property) and
+`research/probe_jw.py` + the generalized `[JWRITE]` (single-char keys, receiver with >=2
+JSArray properties, map-cached - mint completes, slow-path channel). Also measured: the
+frame program runs in its own realm (its `globalThis` is not the page's; use the DOM as a
+cross-realm sink).
 
 **Trap.** Never observe by patching an eval site or any interp text you then measure (sections 65, 83).
 The only non-perturbing window is engine-level (the d8 hooks above).
@@ -164,6 +172,8 @@ need explicit user approval; prefer offline tests.
 | `research/probe_uu_condition.js` | node: evaluates `uu`'s 2nd statement; shows `x.Y`/`x.Pf`/`x.J=x` all run |
 | `research/probe_zk_rhs.js` | node: evaluates `ZK`'s `T.J=` RHS; shows it stores `T.A+Y` |
 | `research/probe_uu_args.js` | node: `uu` argument-order probe (needs `x1`/`qa` stubs) |
+| `research/probe_jlast.py` | accessor trap on the core's self-slot: every write incl. fast-path, but the mint breaks (VM notices the property kind) |
+| `research/probe_jw.py` | one mint through instrumented Chrome with `BG_JWRITE=1` only: slow-path self-slot writes with writer frames, mint completes |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |
 
 ## Working rules

@@ -261,89 +261,120 @@ JWRITE_ANCHOR = """Maybe<bool> Object::SetProperty(LookupIterator* it, DirectHan
   if (it->IsFound()) {
 """
 
-JWRITE_CODE = """  // botguard research: log stores of the name "J" on an object carrying a "Y" array (the VM core),
-  // with the writer's JS stack. This is what puts a non-self value into the core's J.
+JWRITE_CODE = """  // botguard research: log single-char-key stores on an object carrying a JSArray property
+  // (the VM core: its field table / program stream are arrays), with the writer's JS stack.
+  // The core's self-slot rotates per build (J on the 2026-11-20 build, W on rvBDnlUB), so
+  // the key is matched by width, not by name. The store ICs' fast path bypasses this hook -
+  // this is the slow-path channel; the accessor trap is the all-writes channel.
   {
     static const bool bg_jwrite = getenv("BG_JWRITE") != nullptr;
+    static int bg_writes = 0;
     Isolate* bg_isolate = it->isolate();
-    if (bg_jwrite && !it->IsElement()) {
+    if (bg_jwrite && bg_writes < 20000 && !it->IsElement()) {
       DirectHandle<Name> bg_name = it->name();
-      if (IsString(*bg_name) && Cast<String>(*bg_name)->length() == 1 &&
-          Cast<String>(*bg_name)->Get(0) == u'J') {
+      if (IsString(*bg_name) && Cast<String>(*bg_name)->length() == 1) {
         DirectHandle<JSAny> bg_recv = it->GetReceiver();
         if (IsJSObject(*bg_recv)) {
           DirectHandle<JSObject> bg_ro = Cast<JSObject>(bg_recv);
-          DirectHandle<Name> bg_ky = bg_isolate->factory()->NewStringFromAsciiChecked("Y");
-          MaybeHandle<Object> bg_y = Object::GetProperty(bg_isolate, bg_ro, bg_ky);
-          DirectHandle<Object> bg_yv;
-          if (bg_y.ToHandle(&bg_yv) && IsJSArray(*bg_yv)) {
+          // Core marker, cached per map (objects move; maps do not): at least two own
+          // properties hold JSArrays - the VM core carries the field table, the program
+          // stream and more, while CSSOM-style receivers carry one array and stay quiet.
+          // Fixed array, not std::map: Chromium style bans static containers with exit-time
+          // destructors.
+          struct BgCacheEntry { void* key; bool core; const char* dump; };
+          static BgCacheEntry bg_cache[64];
+          static int bg_cache_n = 0;
+          void* bg_mapkey = reinterpret_cast<void*>(bg_ro->map().address());
+          const BgCacheEntry* bg_ci = nullptr;
+          BgCacheEntry* bg_entry = nullptr;
+          for (int bg_i = 0; bg_i < bg_cache_n; bg_i++) {
+            if (bg_cache[bg_i].key == bg_mapkey) { bg_ci = &bg_cache[bg_i]; break; }
+          }
+          bool bg_is_core;
+          const char* bg_dump = nullptr;
+          if (bg_ci) {
+            bg_is_core = bg_ci->core;
+            bg_dump = bg_ci->dump;
+          } else {
+            bg_is_core = false;
+            int bg_arrays = 0;
+            Tagged<DescriptorArray> bg_desc = bg_ro->map()->instance_descriptors();
+            for (int bg_d = 0; bg_d < bg_desc->number_of_entries(); bg_d++) {
+              DirectHandle<Name> bg_dk = handle(bg_desc->GetKey(InternalIndex(bg_d)), bg_isolate);
+              MaybeHandle<Object> bg_dv = Object::GetProperty(bg_isolate, bg_ro, bg_dk);
+              DirectHandle<Object> bg_dvo;
+              if (bg_dv.ToHandle(&bg_dvo) && IsJSArray(*bg_dvo) && ++bg_arrays >= 2) {
+                bg_is_core = true;
+                break;
+              }
+            }
+            if (bg_cache_n < 64) {
+              BgCacheEntry& bg_e = bg_cache[bg_cache_n++];
+              bg_e.key = bg_mapkey;
+              bg_e.core = bg_is_core;
+              bg_e.dump = nullptr;
+              bg_entry = &bg_e;
+            }
+          }
+          if (bg_is_core) {
             Tagged<Object> bg_v = *value;
-            fprintf(stderr, "[JWRITE] recv=%p val=",
-                    reinterpret_cast<void*>(bg_ro.address()));
+            bg_writes++;
+            fprintf(stderr, "[JWRITE] recv=%p key=%c val=",
+                    reinterpret_cast<void*>(bg_ro.address()),
+                    Cast<String>(*bg_name)->Get(0));
             if (IsSmi(bg_v)) {
-              long long bg_smi = static_cast<long long>(Cast<Smi>(bg_v).value());
-              fprintf(stderr, "smi%lld", bg_smi);
-              // `vo` builds the argument list from the core's field store, so dump that store: it
-              // names where the value the VM hands to `qw` came from.
-              DirectHandle<Name> bg_ky2 = bg_isolate->factory()->NewStringFromAsciiChecked("Y");
-              MaybeHandle<Object> bg_y2 = Object::GetProperty(bg_isolate, bg_ro, bg_ky2);
-              DirectHandle<Object> bg_y2v;
-              if (bg_y2.ToHandle(&bg_y2v) && IsJSArray(*bg_y2v)) {
-                DirectHandle<JSArray> bg_arr = Cast<JSArray>(bg_y2v);
-                Tagged<Number> bg_alen = bg_arr->length();
-                if (IsSmi(bg_alen)) {
+              fprintf(stderr, "smi%lld", static_cast<long long>(Cast<Smi>(bg_v).value()));
+              // The field table's numeric entries name where a Smi value came from,
+              // built once per core map (bg_dump is prefilled from the cache above when
+              // the map was seen before; built here on first sight).
+              if (bg_dump == nullptr && bg_is_core) {
+                std::ostringstream bg_os;
+                Tagged<DescriptorArray> bg_dd = bg_ro->map()->instance_descriptors();
+                for (int bg_d = 0; bg_d < bg_dd->number_of_entries(); bg_d++) {
+                  DirectHandle<Name> bg_dk =
+                      handle(bg_dd->GetKey(InternalIndex(bg_d)), bg_isolate);
+                  MaybeHandle<Object> bg_dv = Object::GetProperty(bg_isolate, bg_ro, bg_dk);
+                  DirectHandle<Object> bg_dvo;
+                  if (!bg_dv.ToHandle(&bg_dvo) || !IsJSArray(*bg_dvo)) continue;
+                  DirectHandle<JSArray> bg_arr = Cast<JSArray>(bg_dvo);
+                  Tagged<Number> bg_alen = bg_arr->length();
+                  if (!IsSmi(bg_alen)) continue;
                   int bg_n = static_cast<int>(Cast<Smi>(bg_alen).value());
-                  fprintf(stderr, " Ylen=%d", bg_n);
                   int bg_shown = 0;
-                  DirectHandle<Name> bg_kv =
-                      bg_isolate->factory()->NewStringFromAsciiChecked("value");
-                  for (int bg_i = 0; bg_i < bg_n && bg_i < 600 && bg_shown < 90; bg_i++) {
+                  for (int bg_i = 0; bg_i < bg_n && bg_i < 600 && bg_shown < 60; bg_i++) {
                     MaybeHandle<Object> bg_e = Object::GetElement(bg_isolate, bg_arr, bg_i);
                     DirectHandle<Object> bg_ev;
                     if (!bg_e.ToHandle(&bg_ev)) continue;
                     if (IsSmi(*bg_ev)) {
-                      fprintf(stderr, " [%d]=smi%lld", bg_i,
-                              static_cast<long long>(Cast<Smi>(*bg_ev).value()));
+                      bg_os << " [" << bg_i << "=smi"
+                            << static_cast<long long>(Cast<Smi>(*bg_ev).value()) << "]";
                       bg_shown++;
-                      continue;
                     }
-                    if (!IsJSObject(*bg_ev)) continue;
-                    // Field entries are wrapper objects; their `value` slot carries the payload.
-                    DirectHandle<JSObject> bg_eo = Cast<JSObject>(bg_ev);
-                    MaybeHandle<Object> bg_pv = Object::GetProperty(bg_isolate, bg_eo, bg_kv);
-                    DirectHandle<Object> bg_pvv;
-                    if (!bg_pv.ToHandle(&bg_pvv)) continue;
-                    if (IsSmi(*bg_pvv)) {
-                      fprintf(stderr, " [%d].value=smi%lld", bg_i,
-                              static_cast<long long>(Cast<Smi>(*bg_pvv).value()));
-                    } else if (IsHeapNumber(*bg_pvv)) {
-                      fprintf(stderr, " [%d].value=num%.6f", bg_i,
-                              Cast<HeapNumber>(*bg_pvv)->value());
-                    } else {
-                      continue;
-                    }
-                    bg_shown++;
                   }
                 }
+                bg_dump = strdup(bg_os.str().c_str());  // leaked on purpose: a static
+                // container may not carry a non-trivial destructor (Chromium style).
+                if (bg_entry) bg_entry->dump = bg_dump;
               }
+              fprintf(stderr, "%s", bg_dump ? bg_dump : "");
             } else if (IsHeapNumber(bg_v)) {
               fprintf(stderr, "num%.6f", Cast<HeapNumber>(bg_v)->value());
             } else {
-              fprintf(stderr, "%p", reinterpret_cast<void*>(bg_v.ptr()));
+              fprintf(stderr, "obj");
             }
-            fprintf(stderr, "\\n");
-            for (JavaScriptStackFrameIterator bg_it(bg_isolate); !bg_it.done(); bg_it.Advance()) {
+            fprintf(stderr, " <-");
+            int bg_fc = 0;
+            for (JavaScriptStackFrameIterator bg_it(bg_isolate); !bg_it.done() && bg_fc < 8;
+                 bg_it.Advance(), bg_fc++) {
               JavaScriptFrame* bg_f = bg_it.frame();
               Tagged<Script> bg_sc = bg_f->script();
               Tagged<Object> bg_src = bg_sc->source();
               int bg_len = IsString(bg_src) ? Cast<String>(bg_src)->length() : -1;
               Tagged<String> bg_fn = bg_f->function()->shared()->Name();
               std::unique_ptr<char[]> bg_fnc = bg_fn->ToCString();
-              fprintf(stderr, "  [JFRM] fn=%s len=%d\\n", bg_fnc.get(), bg_len);
+              fprintf(stderr, " %s(len=%d) <-", bg_fnc.get(), bg_len);
             }
-            std::ostringstream bg_ss;
-            bg_isolate->PrintCurrentStackTrace(bg_ss);
-            fprintf(stderr, "%s", bg_ss.str().c_str());
+            fprintf(stderr, "\\n");
           }
         }
       }
@@ -355,6 +386,7 @@ JWRITE_CODE = """  // botguard research: log stores of the name "J" on an object
 def ensure_cstdio(text: str) -> str:
     """Add the logging includes once, after the first include line."""
     need = [h for h in ("#include <cstdio>", "#include <cstdlib>", "#include <sstream>",
+                        "#include <unordered_map>",
                         '#include "src/objects/script.h"', '#include "src/execution/frames.h"',
                         '#include "src/objects/objects.h"', '#include "src/objects/js-objects.h"',
                         '#include "src/objects/name.h"', '#include "src/objects/js-array.h"',
