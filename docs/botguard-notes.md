@@ -4812,3 +4812,29 @@ record framing for a full offline encrypt. Neither blocks the live request:
 §54's experiment needs an assembled token, and `assemble_token.py` already
 rebuilds tokens byte-exactly from a captured one (§56) - the seed question only
 matters for a from-scratch minter, not for the replay-with-fresh-nonce test.
+
+## 117. The final live request: a re-randomised trusted token is echoed - the
+offline minter is closed (item 3's answer, approved once)
+
+The approved request (`live_test.py --control-fresh`): a pristine token from the
+shipped signer (trusted browser mint, 1412 chars), re-randomised - bytes 0,1,3
+(a fresh nonce pair, nonce[1] = nonce[0]^0x1e, byte 3 mirroring it) - everything
+else kept, sent once through the hand-built envelope:
+
+```
+HTTP 200  class=verified/echo  detail=1 element(s)
+```
+
+Consistent with section 55 (same shape, older build): the token's structure still
+verifies (no 400/er), but the OCR is gone - the service binds the nonce. A
+trusted token's record set has no tag-23 bulk record to refresh (section 55's
+finding again), so the nonce was the only change.
+
+With sections 55, 56 and 117 the answer is definitive: **no token can be
+assembled outside the VM**. Every byte of the per-mint entropy (nonce, the
+derived byte 4) is inside whatever the server authenticates; the build-baked
+material (head constants section 111, keystream seed section 114) is reusable
+only inside a mint the VM itself performs. The research line's practical
+conclusion is unchanged and now fully evidenced: `bgr_sidecar.py` (real Chrome
+over CDP) is the only working signer; replay of a fresh mint is what the
+shipped sidecar does; a browserless/offline minter is closed.

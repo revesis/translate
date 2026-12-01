@@ -2,9 +2,9 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-116 are this line's evidence). Do not re-derive what is measured. Open items: 1 (tag-99
-tail, low value) and 3 (mechanism read 112, seed captured 114, keystream replicated
-116; the confirming live request awaits approval).
+(97-117 are this line's evidence). Do not re-derive what is measured. The open
+items are closed except item 1 (tag-99 tail, cosmetic, low value). Item 3's live
+request was approved and run (section 117): the offline minter is dead.
 
 ## The target, and where it stands
 
@@ -156,27 +156,17 @@ constants" is falsified: constants rotate per build family (the older build's
 marker `00 06 0b 77 65 eb 2b 77` vs this build's), not per load. Byte 4 varies
 per mint (not UA-derived); its entropy source is unnamed and low-value.
 
-## Item 3 - the authentication construction (mechanism 112, seed 114, keystream 116; one live request pending)
+## Item 3 - the authentication construction (CLOSED, section 117: the offline minter is dead)
 
-Mechanism, from the emitter's own eval (`[EVALSM]` on the build host's d8): the guarded
-records (ids 208/357/497 = rotated 277/473/474) are XORed byte-wise with a per-block
-keystream `Nj(16, [0,0, seed[1], seed[2]], 8, ...)` whose **seed is field 423's content -
-VM-internal state**. Unguarded ids are plain copies; tag-23 bulk is `Math.random()*255|0`.
-So offline minting needs a one-time trusted capture of the seed field (the emitter's
-`O=a(423,F)` is the capture moment) plus the head constants (section 111), a fresh nonce
-and fresh bulk. The decisive confirmation is section 54's experiment - send that assembled
-token once - a LIVE request, not yet made: it needs explicit user approval.
-
-Capture state (sections 114-116): the seed is `[0, -564503837, -455607492]`
-on build rvBDnlUB, deterministic across mints (in the degraded regime - the
-capture pause degrades the mint, so the trusted regime's seed is unmeasured;
-same confound as section 109's `J`). `keystream_check.py` replicates Nj
-exactly (the VM agrees byte for byte) and ps reads 0 at block 0, but the
-seed-to-ciphertext decryption is not yet closed (record framing detail - use
-`align_emits` for that). The authenticated skeleton (head constants + seed)
-is known offline; per-mint record content is the VM's business. Replaying
-captured records around a fresh nonce is section 54's experiment - one live
-request, awaiting explicit approval.
+Mechanism (112): the guarded records are XORed with a per-block keystream
+`Nj(16, [0,0, seed[1], seed[2]], 8, ...)` whose seed is field 423's content
+(VM-internal). Generator replicated byte-exact offline (115/116); the seed is
+build-baked and mint-independent in the degraded regime (114). But the final
+live request (117, approved): a pristine trusted token re-randomised (fresh
+nonce, everything else kept) is served the echo - the service binds the nonce.
+With 55, 56 and 117: no token can be assembled outside the VM. The build-baked
+material is reusable only inside a mint the VM itself performs. The shipped
+sidecar (real Chrome over CDP) stays the only signer.
 
 ## Tool inventory (adds to the old list)
 

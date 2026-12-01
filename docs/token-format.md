@@ -110,10 +110,8 @@ argument that is not the instance).
    `GMT+0900 (Japan ` and `Linux x86_64`; the exception collector `V_` never runs in a trusted mint,
    so the byte budget in field 468 is not the payload. The record is plain in the field and encrypted
    in the token.
-4. A pure-offline mint: the head template and the records are specified, sections
-   57-61 run the VM itself in Node, and sections 111/114 show the authenticated
-   skeleton (head constants + keystream seed `[0, -564503837, -455607492]` on
-   rvBDnlUB) is build-baked and capturable with no VM. What a mint still produces
-   that an offline builder cannot is the per-mint record content (the mining
-   transcript's environment-derived bytes); replaying captured records around a
-   fresh nonce is section 54's experiment - one live request, undecided.
+4. A pure-offline mint: **CLOSED (section 117)** - the mechanism is fully read
+   (emitter, keystream, seed - sections 112-116) and the generator replicates
+   byte-exact offline, but the live request proved the service binds the nonce:
+   a re-randomised trusted token is echoed. No token can be assembled outside
+   the VM; the shipped sidecar (real Chrome) is the only signer.
