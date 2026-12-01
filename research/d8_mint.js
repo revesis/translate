@@ -541,6 +541,39 @@ function dumpEmitSurgery(src) {
   return out;
 }
 
+function writerDumpSurgery(src) {
+  // The Node minter's discriminator, round 2: the writer guard
+  // `y==318||y==208||... ?F.j[y]||(F.j[y]=B(7,69,z,F,150,y)):F.j[y]=B(7,36,z,F,73,y)`
+  // is where the VM decides a field is already populated (the short-circuit) or
+  // writes it through the throwing path. In Chrome the mining field (318 on this
+  // build) already holds a value at that point; in d8 it does not - which is the
+  // whole degradation (section 101). Inject a dump of the field's current value
+  // and the core's self-slot at each guard hit.
+  let m = null;
+  for (const cand of src.matchAll(/(\w+)=function\(([^)]*)\)\{/g)) {
+    // the writer: its body carries the guard ids and reads the core's field table
+    const body = src.slice(cand.index, cand.index + 1200);
+    if (body.indexOf("318||") >= 0 && body.indexOf(".j[") >= 0) {
+      const sig = cand[2].split(",").map((x) => x.trim());
+      m = { index: cand.index, sig: sig, text: cand[0] };
+      break;
+    }
+  }
+  if (!m) {
+    print("[writerdump] writer body not found");
+    return src;
+  }
+  const yArg = m.sig[0] || "y";
+  const fArg = m.sig[1] || "F";
+  const at = src.indexOf("{", m.index + m.text.length - 1) + 1;
+  const dump = '(function(){try{var y2=' + yArg + ';' +
+    '(globalThis.__wd=globalThis.__wd||[]).push(JSON.stringify({id:y2,has:' + fArg + '.j&&' + fArg + '.j[y2]?' + fArg + '.j[y2]!==null&&' + fArg + '.j[y2]!==undefined:false,' +
+    'self:Object.getOwnPropertyNames(' + fArg + ').filter(function(x){return ' + fArg + '[x]===' + fArg + ';}).length}));}catch(e){(globalThis.__wd=globalThis.__wd||[]).push("err "+String(e)+" y="+String(y2));}})();';
+  const out = src.slice(0, at) + dump + src.slice(at);
+  print("[writerdump] injected at offset " + at);
+  return out;
+}
+
 function dumpCore(page, frames) {
   // The Node minter's discriminator, post-mint: which object is the core (the
   // 509-entry field table), what is its self-slot / J slot, and did the
@@ -587,6 +620,7 @@ function main() {
   shared.interp = interp;
   if (ENV.indexOf("guard") >= 0) shared.interp = guardSurgery(interp);
   if (ENV.indexOf("dumpemit") >= 0) shared.interp = dumpEmitSurgery(interp);
+  if (ENV.indexOf("writerdump") >= 0) shared.interp = writerDumpSurgery(interp);
 
   if (ENV.indexOf("inspector") >= 0 && inspInit()) {
     const en = cdp("Debugger.enable");
@@ -655,6 +689,22 @@ function main() {
     ed_n: (() => {
       let n = 0;
       const push = (g) => { try { if (g.__ed) n += g.__ed.length; } catch (e) {} };
+      push(page.g);
+      for (const f of shared.frames) push(f.g);
+      return n;
+    })(),
+    // writer-guard dumps (writerdump): which field ids the guard saw, and whether
+    // they already held a value (the short-circuit) at each hit
+    wd: (() => {
+      const all = [];
+      const push = (g) => { try { if (g.__wd) all.push.apply(all, g.__wd); } catch (e) {} };
+      push(page.g);
+      for (const f of shared.frames) push(f.g);
+      return all.slice(0, 60);
+    })(),
+    wd_n: (() => {
+      let n = 0;
+      const push = (g) => { try { if (g.__wd) n += g.__wd.length; } catch (e) {} };
       push(page.g);
       for (const f of shared.frames) push(f.g);
       return n;

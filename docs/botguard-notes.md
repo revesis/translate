@@ -4910,3 +4910,34 @@ which object each mining handler is bound to), or arm the handler shape the way
 the emitter was armed. If the binding object is the core in d8 too, the
 undefined-J comes from a later write; if it is not, the binding site is the fix
 point for the Node minter.
+
+## 120. Node minter, round 2: the writer-guard dump fights the build rotation;
+the discriminator is the mining handler's first argument (G = undefined in d8)
+
+What ﾧ119 established stands (core intact, seed identical, mint degraded). This
+round attacked the writer guard (`b(318,O,[184,0,0])` - the direct call found in
+the frame program) with `--env writerdump`: a text-level dump at the writer's body
+reading the field's current value and the core's self-slot per call. The surgery
+works (10 dump entries per mint) but matched a **false writer** on the build host's
+material - the guard-id text (`318||`) and the field-table read (`.j[`) appear in
+other functions' windows too; the entries read `id:"call"` (an event dispatcher),
+not the mining field ids. The build rotation compounds it: the host's material
+predates the local one (the writer is a state-machine `{{X=48;while` there, a
+3-param switch here), so the anchor has to be re-derived per build - six
+iterations this round, each correcting one shape assumption.
+
+The discriminator, sharpened by ﾧ104's handler text
+(`function(G,I,Z){Z=g(G,(I=g(G,26),57)),F(Z,b,""+n(G,I))}`): the mining handlers
+receive **G** - and the six errors are `Cannot read properties of undefined
+(reading '345')`, i.e. `g`'s internals read `J.Y[f]` with **J undefined** - G
+itself is undefined in d8, versus the core in Blink (`G.J === G`). The emitter's F
+is the core (ﾧ119), so the handler-binding site (k1 -> Ae -> handler, eval'd
+snippets whose inlined copies are not yet located in the interp text) hands d8's
+mining an undefined receiver.
+
+Next, in order of cost: (1) locate the k1/Ae handler-binding chain in the interp
+text (the eval'd snippets' inlined copies - the same text-level surgery as the
+emitter, but the anchor is the handler shape `g(G,(I=g(G,N),M))`); (2) or read G
+at the handler pause in d8 the way probe_seed reads F in Blink. Either names the
+binding site; if the binding is the core in d8 too, the undefined-G comes from a
+later write, and if it is not, the binding site is the Node minter's fix point.
