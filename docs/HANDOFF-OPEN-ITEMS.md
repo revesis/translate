@@ -2,23 +2,24 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-120 are this line's evidence). Do not re-derive what is measured. The four original open
+(97-121 are this line's evidence). Do not re-derive what is measured. The four original open
 items are closed (0: section 110, 1: 118, 2: 111, 3: 117). The live goal since section 119 is the
 **Node minter**: run the VM itself in d8/Node so it mints a trusted-length token - the standing gap
-is the mining handler's receiver (G undefined in d8, sections 119-120).
+is the mining field's pre-population (field 318 empty in d8, section 121).
 
 ## The target, and where it stands
 
-**Target (live goal, sections 119-120): a Node minter** - the VM itself mints a
+**Target (live goal, sections 119-121): a Node minter** - the VM itself mints a
 trusted-length token in d8/Node, no browser. The shipped path (real Chrome over
-CDP, `bgr_sidecar.py`) works and is *not* the goal. The browserless engines
-(d8, node:vm) mint in the degraded regime. Measured so far: the core is intact
-(self-slot present, 509-entry table), the keystream seed is byte-identical to
-Blink's, the mint still degrades (2956 chars), the d8 inspector route is dead,
-and the discriminator is the mining handler's receiver: **G is undefined in d8**
-(the six errors are `reading '345' of undefined`), versus the core (`G.J === G`)
-in Blink. The writer-guard dump (`d8_mint.js --env writerdump`) works but fights
-the build rotation - the anchor must be re-derived per build.
+CDP, `bgr_sidecar.py`) works and is *not* the goal. Measured so far: the core is
+intact, the keystream seed is byte-identical to Blink's, `document.createEvent`
+was a real shim gap (closed - section 121; ERRLOG now clean), and **the
+discriminator is the mining field's pre-population**: in d8 the writer guard sees
+field 318 empty (`has:false`, one hit per mint) and the throwing path runs; in
+Blink the same guard short-circuits because the field already holds the mining
+transcript's triplets (~263 appends, section 91). The mining loop that appends
+them does not run/record in d8. The writer guard dump (`d8_mint.js --env
+writerdump`) now arms correctly (526 hits per mint, receiver is the core).
 
 **Offline assembly is closed (section 117):** a re-randomised trusted token is
 echoed - the service binds the nonce - so no token can be assembled outside the
@@ -199,7 +200,7 @@ sidecar (real Chrome over CDP) stays the only signer.
 | `research/probe_seed.py` | arms the emitter's definition snippet; captures the seed + pins wL/ps/Nj empirically at the pause |
 | `research/keystream_check.py` | Python replication of Nj/wL (matches the VM); seed-based decryption of captured tokens (framing still open) |
 | `research/d8_mint.js --env dumpemit` | d8: text-level dump at the emitter's body (inlined copy runs) - the core's self-slot / seed per call; measured the seed identical to Blink (section 119) |
-| `research/d8_mint.js --env writerdump` | d8: dump at the writer guard - matches a false writer on the host build (section 120); anchor needs re-deriving per build |
+| `research/d8_mint.js --env writerdump` | d8: dump at the writer guard (arms after the anchor fix) - field 318 never pre-populated in d8, receiver is the core (section 121) |
 | `research/parse_d8.py` | parses d8_mint's JSON output |
 | `d8_mint.js` + `[EVALSM]` | the VM's own evals in full on the build host - the emitter `Wu`, the keystream seed, the RNG filler, all at source (item 3) |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |

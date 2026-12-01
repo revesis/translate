@@ -345,6 +345,17 @@ function makeRealm(label) {
     createTextNode(t) { return { nodeType: 3, textContent: String(t) }; },
     createComment(t) { return { nodeType: 8, textContent: String(t) }; },
     createDocumentFragment() { return makeElement(realm, "fragment"); },
+    // ERRLOG (section 121): the VM calls document.createEvent; the shim lacked it, so
+    // the call returned undefined and the VM's reads of the event object threw
+    // `Cannot read properties of undefined (reading '11')` etc.
+    createEvent() {
+      return { type: "", bubbles: false, cancelable: false, defaultPrevented: false,
+               currentTarget: null, target: null, timeStamp: Date.now(),
+               preventDefault() { this.defaultPrevented = true; },
+               stopPropagation() {}, stopImmediatePropagation() {},
+               initEvent(t, b, c) { this.type = t; this.bubbles = b; this.cancelable = c; },
+               initCustomEvent(t, b, c, d) { this.type = t; this.bubbles = b; this.cancelable = c; this.detail = d; } };
+    },
     getElementsByTagName() { return []; },
     getElementById() { return null; },
     querySelector() { return null; },
@@ -550,9 +561,9 @@ function writerDumpSurgery(src) {
   // whole degradation (section 101). Inject a dump of the field's current value
   // and the core's self-slot at each guard hit.
   let m = null;
-  for (const cand of src.matchAll(/(\w+)=function\(([^)]*)\)\{/g)) {
+  for (const cand of src.matchAll(/(\w+)=function\((\w+),(\w+),(\w*)\)\{switch\(!/g)) {
     // the writer: its body carries the guard ids and reads the core's field table
-    const body = src.slice(cand.index, cand.index + 1200);
+    const body = src.slice(cand.index, cand.index + 300);
     if (body.indexOf("318||") >= 0 && body.indexOf(".j[") >= 0) {
       const sig = cand[2].split(",").map((x) => x.trim());
       m = { index: cand.index, sig: sig, text: cand[0] };
@@ -565,7 +576,9 @@ function writerDumpSurgery(src) {
   }
   const yArg = m.sig[0] || "y";
   const fArg = m.sig[1] || "F";
-  const at = src.indexOf("{", m.index + m.text.length - 1) + 1;
+  // inject after the first statement (the guard's early-return `if`), not inside
+  // its condition - a `;` there is a syntax error
+  const at = src.indexOf(")return;", m.index) + ")return;".length;
   const dump = '(function(){try{var y2=' + yArg + ';' +
     '(globalThis.__wd=globalThis.__wd||[]).push(JSON.stringify({id:y2,has:' + fArg + '.j&&' + fArg + '.j[y2]?' + fArg + '.j[y2]!==null&&' + fArg + '.j[y2]!==undefined:false,' +
     'self:Object.getOwnPropertyNames(' + fArg + ').filter(function(x){return ' + fArg + '[x]===' + fArg + ';}).length}));}catch(e){(globalThis.__wd=globalThis.__wd||[]).push("err "+String(e)+" y="+String(y2));}})();';
@@ -700,7 +713,7 @@ function main() {
       const push = (g) => { try { if (g.__wd) all.push.apply(all, g.__wd); } catch (e) {} };
       push(page.g);
       for (const f of shared.frames) push(f.g);
-      return all.slice(0, 60);
+      return all.slice(0, 600);
     })(),
     wd_n: (() => {
       let n = 0;

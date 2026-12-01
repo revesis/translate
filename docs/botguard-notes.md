@@ -4941,3 +4941,37 @@ emitter, but the anchor is the handler shape `g(G,(I=g(G,N),M))`); (2) or read G
 at the handler pause in d8 the way probe_seed reads F in Blink. Either names the
 binding site; if the binding is the core in d8 too, the undefined-G comes from a
 later write, and if it is not, the binding site is the Node minter's fix point.
+
+## 121. Node minter, round 3: createEvent was a real gap (closed); the mining
+field is never pre-populated in d8 - the writer guard sees it empty
+
+Three findings this round, all measured in d8 on the build host:
+
+* **`document.createEvent` was missing from the shim.** The ERRLOG of a plain
+  run: `document.createEvent is not a function`, then `Cannot read properties of
+  undefined (reading '11')` x2 and `reading 'length'` - the VM calls
+  document.createEvent, got undefined, and its reads of the event object threw.
+  Adding the shim (createEvent + initEvent/initCustomEvent/preventDefault/...)
+  cleared every ERRLOG entry. One gap closed; the mint went from 2956 chars
+  (with exception text) to 805 clean - still degraded (trusted is 1405-1447),
+  so more gaps remain, but the error path is gone.
+* **The writer guard now arms** (`--env writerdump`, after six anchor
+  iterations: the writer is `b=function(y,F,z){switch(!(y==112||y==31)){...
+  y==318||...?F.j[y]||(F.j[y]=B(7,69,z,F,150,y)):F.j[y]=B(...)}}` on this
+  build, 3 params, and the injection must land after the guard's first
+  statement - before the switch body `{` leaves the switch without a body,
+  inside the `if(...)` condition is a syntax error). 526 guard hits per mint.
+* **The discriminator, measured:** field **318 (the mining field, tag-132's
+  source) is hit once, `has:false`** - in d8 the field is *never pre-populated*
+  at the guard, so the writer takes the throwing path; in Blink the same guard
+  short-circuits (`f.Y[J]` already holds a value - section 100). Every hit also
+  reports `self:1` - the receiver F *is* the core. So the core is fine, the
+  seed is fine, the writer is called correctly - **what never happens in d8 is
+  the pre-population of the mining field**, i.e. the mining loop that appends
+  the ~263 triplets (section 91) does not run or does not record.
+
+Next: find what pre-populates 318 in Blink - the emitter-dump on a trusted
+mint (probe_seed's arms read the field at the emitter; extend it to log field
+318's value at each emitter call), or the emitter-dump's `self=[]` calls (the VM
+hands some emitter calls non-core receivers - if the mining appends land on one
+of those, the core's field stays empty, which is exactly the measured symptom).
