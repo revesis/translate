@@ -5,8 +5,10 @@ keystream whose seed is `O = a(423, F)` - field 423's content, VM-internal state
 The emitter's definition lives in a small eval'd snippet (its own script id); the
 frame program carries inlined copies where a pause shows the wrapper's frame (F
 unbound). Arming the definition and reading the paused frame's own `F` - the
-emitter's parameter, which is the core - captures the seed, measured deterministic
-across mints (section 114). The mint degrades while paused (the pause timing);
+emitter's parameter, which is the core - captures the seed (deterministic across
+mints in the degraded regime, section 114). The same pause pins `wL` (byte
+extractor), `ps` (block-0 mixing words read 0) and the VM's `Nj` (which
+`keystream_check.py` replicates byte for byte). The mint degrades while paused;
 that does not matter for the seed's value.
 
     python3 research/probe_seed.py --material /tmp/bgbuild_now/material.json --out /tmp/bg-seed
@@ -52,6 +54,42 @@ SEED_JS = """
   if (typeof F === 'undefined') { out.err = 'F undefined (wrapper frame)'; return JSON.stringify(out); }
   if (!F || typeof F !== 'object' || !F.j || !Array.isArray(F.j)) { out.err = 'F is not the core'; return JSON.stringify(out); }
   try {
+    // pin wL's semantics empirically (the keystream's byte extractor)
+    out.wl = [
+      wL(255, 34, 3, 0x11223344), wL(255, 6, 2, 0x11223344),
+      wL(255, 36, 1, 0x11223344), wL(255, 32, 0, 0x11223344),
+      wL(255, 38, 3, 0x55667788), wL(255, 34, 2, 0x55667788),
+      wL(255, 32, 1, 0x55667788), wL(255, 6, 0, 0x55667788),
+    ];
+    // pin ps empirically: the two mixing words the emitter feeds Nj, built from
+    // the field entry's own slots at block offset T
+    try {
+      // the tag-132 source field on this build is 231 (section 100); its entry's
+      // slots at block 0 are the mixing words
+      var Dz = F.j[231] || F.j[110];
+      if (!Dz) { out.ps_err = 'no entry for 231/110'; }
+      else {
+        out.dz_id = F.j[231] ? 231 : 110;
+        out.dz_slots = [];
+        for (var i = 0; i < 10; i++) {
+          try { out.dz_slots.push([i, Dz[i]]); } catch (e) { out.dz_slots.push([i, 'err']); }
+        }
+        out.ps = [ps(57, 8, 0, Dz), ps(56, 8, 4, Dz), ps(57, 8, 8, Dz)];
+        // which entries carry non-null slot 0 (the payload-bearing ones)
+        out.nonnull = [];
+        for (var id = 0; id < F.j.length; id++) {
+          try {
+            var e = F.j[id];
+            if (e && e[0] !== null && e[0] !== undefined) out.nonnull.push([id, e[0]]);
+          } catch (err) {}
+        }
+      }
+    } catch (e) { out.ps_err = String(e); }
+    // the VM's own Nj on the seed, for the Python replication check
+    try {
+      var sd = a(%s, F);
+      out.nj_vm = Nj(16, [0, 0, sd[1], sd[2]], 8, 0, 0);
+    } catch (e) { out.nj_err = String(e); }
     var seed = a(%s, F);
     out.seed_type = typeof seed;
     if (seed && typeof seed === 'object') {
@@ -174,7 +212,7 @@ class SeedProbe(F468):
             cf = (p.get("callFrames") or [{}])[0]
             cfid = cf.get("callFrameId")
             self.bad_hits = getattr(self, "bad_hits", 0) + 1
-            r = await self._eval(cfid, SEED_JS % (self.seed_id,))
+            r = await self._eval(cfid, SEED_JS % (self.seed_id, self.seed_id))
             if '"err"' in str(r):
                 # a call that did not pass the core; keep the breakpoint for the next hit
                 if self.bad_hits <= 3:

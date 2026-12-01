@@ -4749,3 +4749,66 @@ zero browser. What an offline minter still needs is the per-mint record content
 computes; replaying a captured record set with a fresh nonce/RNG is exactly
 section 54's experiment, and it remains the one undecided step: a single live
 request, awaiting explicit approval.
+
+## 115. wL pinned: the keystream's byte extractor is `(word >>> byte*8) & 255`
+
+The emitter pause (`probe_seed.py`, which now captures) also pins `wL` empirically -
+the VM's own calls with known inputs:
+
+```
+wL(255,34,3,0x11223344)=17   wL(255,6,2,0x11223344)=34
+wL(255,36,1,0x11223344)=51   wL(255,32,0,0x11223344)=68
+wL(255,38,3,0x55667788)=85   wL(255,34,2,0x55667788)=102
+wL(255,32,1,0x55667788)=119  wL(255,6,0,0x55667788)=136
+```
+
+i.e. `wL(mask, branch-selector, byte-index, word) = (word >>> byte-index*8) & 255`;
+the branch selectors (34/6/36/32/38) only steer the obfuscated dispatch. So `Nj`
+returns the eight bytes `[p3,p2,p1,p0,O3,O2,O1,O0]` - the two mixed 32-bit words
+`p`, `O` in descending byte order - and the emitter XORs them over the payload:
+
+```
+D.cE = Nj(16, J=[0,0,seed[1],seed[2]], 8, ps(57,8,T,D), ps(56,8,(T|0)+4,D))
+emit: D.push((H=D.cE[...], (H|Q)+~(H&Q)- -1))     // keystream byte XOR payload byte Q
+```
+
+`ps(57,8,T,D)` / `ps(56,8,T+4,D)` build the two mixing words from the field
+entry's own slots at block offset T (the emitter's state - the previously emitted
+bytes feed the next block's keystream, so the cipher is a chained stream, not a
+one-shot XOR). Reproducing it offline therefore needs `ps` as well as `Nj`; `ps`
+is the one helper not yet pinned (its slot-index expression is obfuscated
+arithmetic and manual tracing proved error-prone). Everything else is measured:
+seed (114), wL (115), the XOR emit (112), the guard ids (208/357/497), and the
+head constants (111). The remaining offline work is `ps`; the remaining live
+work is section 54's request.
+
+## 116. Offline keystream replication: Nj matches the VM, ps reads 0 at block 0,
+the seed-to-ciphertext link is not yet closed (framing detail, not mechanism)
+
+`keystream_check.py` implements the emitter's generator in Python and checks it
+against the VM at the emitter pause:
+
+* **Nj replicated exactly.** The VM's own `Nj(16,[0,0,seed[1],seed[2]],8,0,0)` at
+  the pause returns `[237,105,15,21,212,148,49,21]` - byte for byte what the
+  Python `nj()` produces from the captured seed. `wL` is pinned (§115).
+* **ps reads 0 at block 0.** Every field entry's own slots are null at the
+  emitter pause (`dz_slots` all null, `nonnull` empty), so
+  `ps(57,8,0,D) = ps(56,8,4,D) = 0` - block 0's keystream is seed-only, as §112
+  reads from the source.
+* **yet ciphertext XOR keystream is garbage** - on both a trusted token
+  (tag-132 record, 877 B) and the probe's own degraded token. The scan for
+  records also produces false positives (tag=117 len=263 cannot be real: tag
+  117's payload is one byte), so the record framing - where each emitter call's
+  output lands in the body - is not yet aligned; §39/40 measured it exact on
+  five build families via `align_emits`, and `keystream_check` does not redo
+  that work.
+
+What is measured vs open: the mechanism (seed → Nj → XOR, §112), the generator
+(§115/116), the seed's value in the degraded regime (§114, 3/3 identical), and
+ps=0 at block 0. Open: whether the trusted regime's seed equals the degraded
+regime's (the pause that captures degrades the mint, so the two cannot be
+captured in one load - the same confound §109 had with `J`), and the exact
+record framing for a full offline encrypt. Neither blocks the live request:
+§54's experiment needs an assembled token, and `assemble_token.py` already
+rebuilds tokens byte-exactly from a captured one (§56) - the seed question only
+matters for a from-scratch minter, not for the replay-with-fresh-nonce test.
