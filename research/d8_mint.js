@@ -485,6 +485,90 @@ function drain(rounds) {
   }
 }
 
+function guardSurgery(src) {
+  // Item: the Node minter's discriminator. The core's self-slot is written by the
+  // constructor (core), the ZK-equivalent (a number), the loop's save/restore
+  // pair (core<->core) and - in the degraded engines - qw/vT with the PC (a
+  // number). This installs a *logging* setter after every self-assignment
+  // (`X.<slot>=X`), so every later non-object write to that slot lands in
+  // __jw with its stack. Record-only: the setter stores the value either way,
+  // so the mint is not perturbed (it is already degraded in d8 - the log is
+  // free data). The trusted Blink comparison is section 107's table.
+  const re = /([A-Za-z_$][\w$]*)\.([A-Za-z_$])=\1\b/g;
+  const sites = [];
+  let m;
+  while ((m = re.exec(src))) sites.push({ i: m.index, text: m[0], var: m[1], slot: m[2] });
+  let out = "", last = 0;
+  for (const s of sites) {
+    out += src.slice(last, s.i + s.text.length);
+    out += (',(c' + s.i + '=' + s.var + '.' + s.slot + '),Object.defineProperty(' + s.var +
+      ',"' + s.slot + '",{configurable:true,get:function(){return c' + s.i +
+      ';},set:function(v){if(v!==' + s.var + '&&v!==undefined&&(typeof v!=="object"||v===null))' +
+      '{(globalThis.__jw=globalThis.__jw||[]).push([String(v),(new Error()).stack.split("\\n").slice(1,5).join(" | ")]);}c' +
+      s.i + '=v;}}});');
+    last = s.i + s.text.length;
+  }
+  out += src.slice(last);
+  print("[guard] installed loggers at " + sites.length + " self-assignment sites");
+  return out;
+}
+
+function dumpEmitSurgery(src) {
+  // The Node minter's discriminator, at the emitter: d8's core is unreachable
+  // after the mint (closure local), so the dump must run during the mint. The
+  // emitter's body opens with the sentinel guard `if(F.W==F)for(...`; inject a
+  // dump of F (the emitter's parameter = the core) at its top. The dump reads
+  // the core's self-slot, its one-char numeric slots (the J slot) and the seed
+  // field, and lands on page.g (the interp realm's global is reachable from
+  // this script through the realm object).
+  const m = /(\w+)=function\(([^)]*)\)\{if\((\w+)\.(\w+)==\3\)for\(/.exec(src);
+  if (!m) {
+    print("[dumpemit] emitter body not found");
+    return src;
+  }
+  const params = m[2].split(",").map((x) => x.trim());
+  const vmArg = m[3] || params[1] || params[0];
+  const at = src.indexOf("{", m.index) + 1;
+  // self-contained: the emitter may run in the frame realm, whose global is not
+  // page.g - so the dump carries no external lookup and lands on globalThis
+  const dump = '(function(){try{var F2=' + vmArg + ';var s=Object.getOwnPropertyNames(F2).filter(function(x){return F2[x]===F2;});' +
+    'var n1=Object.getOwnPropertyNames(F2).filter(function(x){return x.length===1&&typeof F2[x]==="number";}).map(function(x){return [x,String(F2[x])];});' +
+    'var sd=(typeof a==="function"?a(423,F2):F2.j[423]);var sdinfo=null;try{sdinfo=Array.isArray(sd)?["array",sd.length,Array.prototype.slice.call(sd,0,3)]:(sd&&typeof sd==="object"?["object",Object.getOwnPropertyNames(sd).slice(0,8)]:[["other",String(sd)]]);}catch(e){sdinfo=["err",String(e)];}' +
+    '(globalThis.__ed=globalThis.__ed||[]).push(JSON.stringify({self:s,num1:n1.slice(0,8),' +
+    'table:F2.j?F2.j.length:-1,seed:sdinfo}));}catch(e){(globalThis.__ed=globalThis.__ed||[]).push("err "+String(e));}})();';
+  const out = src.slice(0, at) + dump + src.slice(at);
+  print("[dumpemit] injected at offset " + at + " (params: " + m[2] + ")");
+  return out;
+}
+
+function dumpCore(page, frames) {
+  // The Node minter's discriminator, post-mint: which object is the core (the
+  // 509-entry field table), what is its self-slot / J slot, and did the
+  // self-assignment receivers ever see non-object writes (guard log)?
+  const objs = [];
+  const seen = new Set();
+  const scan = (o, label) => {
+    if (!o || typeof o !== "object" || seen.has(o)) return;
+    seen.add(o);
+    try {
+      for (const k of Object.getOwnPropertyNames(o)) {
+      const v = o[k];
+      if (Array.isArray(v) && v.length > 400 && v.length < 700) {
+        objs.push({ label: label, len: v.length,
+                    self: Object.getOwnPropertyNames(o).filter((x) => o[x] === o),
+                    num1: Object.getOwnPropertyNames(o).filter((x) => x.length === 1 && typeof o[x] === "number").map((x) => [x, String(o[x])]),
+                    keys: Object.getOwnPropertyNames(o).slice(0, 20) });
+        return;
+      }
+      if (v && typeof v === "object") scan(v, label + "." + k);
+      }
+    } catch (e) {}
+  };
+  scan(page.g, "page");
+  for (const f of frames) scan(f.g, "frame");
+  return objs.slice(0, 12);
+}
+
 function main() {
   let materialPath = null;
   let freqPath = null;
@@ -501,13 +585,15 @@ function main() {
   const interp = arr[5][arr[5].length - 1];
   const freq = freqPath ? read(freqPath) : "";
   shared.interp = interp;
+  if (ENV.indexOf("guard") >= 0) shared.interp = guardSurgery(interp);
+  if (ENV.indexOf("dumpemit") >= 0) shared.interp = dumpEmitSurgery(interp);
 
   if (ENV.indexOf("inspector") >= 0 && inspInit()) {
     const en = cdp("Debugger.enable");
     print("[insp] Debugger.enable -> " + JSON.stringify(en).slice(0, 120));
   }
   const page = makeRealm("page");
-  Realm.eval(page.r, interp);
+  Realm.eval(page.r, shared.interp);
   const VM = page.g.ridgeslice;
   if (!VM || typeof VM.a !== "function") throw new Error("install failed: " + typeof VM);
 
@@ -551,6 +637,28 @@ function main() {
     ins_page: page.g.__ins ? page.g.__ins.slice(0, 24) : null,
     ins_frame: shared.frames.length ? (shared.frames[0].g.__ins || []).slice(0, 24) : null,
     ins_frame_n: shared.frames.length && shared.frames[0].g.__ins ? shared.frames[0].g.__ins.length : 0,
+    // the self-slot write log (guard surgery): non-object writes with stacks
+    jw_len: page.g.__jw ? page.g.__jw.length : 0,
+    jw: page.g.__jw ? page.g.__jw.slice(0, 30) : null,
+    // post-mint core forensics (dump-core): which object carries the field table,
+    // its self-slot and its one-char numeric slots (the J slot)
+    cores: ENV.indexOf("dumpcore") >= 0 ? dumpCore(page, shared.frames) : null,
+    // at-emitter dumps (dumpemit): the core's self-slot / J slot / seed at each
+    // emitter call; the emitter may run in the frame realm, so collect every realm
+    ed: (() => {
+      const all = [];
+      const push = (g) => { try { if (g.__ed) all.push.apply(all, g.__ed); } catch (e) {} };
+      push(page.g);
+      for (const f of shared.frames) push(f.g);
+      return all.slice(0, 20);
+    })(),
+    ed_n: (() => {
+      let n = 0;
+      const push = (g) => { try { if (g.__ed) n += g.__ed.length; } catch (e) {} };
+      push(page.g);
+      for (const f of shared.frames) push(f.g);
+      return n;
+    })(),
   }));
 }
 

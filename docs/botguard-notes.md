@@ -4873,3 +4873,40 @@ bytes themselves arrive by direct index assignment (section 46), which the
 accessor does not see - catching them needs the emitter's data-buffer index
 writes, one more instrumentation step whose value is cosmetic (the bytes affect
 no trust decision, section 46's own conclusion).
+
+## 119. Node minter, round 1: the seed is identical in d8 and Blink - the
+discriminator is the object the mining handlers receive
+
+The user's direction: a Node.js minter (the VM itself mints, no browser). The
+standing gap (sections 101-105): d8/node mint 2956 chars with six errors while
+Blink mints trusted - the mining handlers receive `G.J` = undefined (d8) versus
+the core (`G.J === G`, Blink). What was measured this round, all in d8 on the
+build host (same material as the Blink measurements):
+
+* **The core is intact.** The emitter-dump surgery (`d8_mint.js --env dumpemit`,
+  text-level injection at the emitter's body - the inlined copy in the interp
+  text runs, the eval'd definition does not need arming) reads the emitter's
+  parameter at each call: `self=['W']` (the self-slot is present and correct),
+  `table=509` (the field table is complete).
+* **The seed is identical.** Via the accessor `a(423, F)` (the direct index
+  `F.j[423]` is the closure wrapper - section 108's create/concat shape; the
+  accessor unwraps it): `[0, -564503837, -455607492]` - byte-identical to the
+  Blink capture (section 114). The keystream seed is NOT the discriminator.
+* **The mint still degrades** (2956 chars; 805 with the dump surgery - the dump's
+  per-call overhead perturbs it, which does not matter for the forensics).
+* **The inspector route is dead in d8** (sections 93's limit holds on this
+  build: `Debugger.enable` succeeds, zero `scriptParsed`, zero pauses).
+* **The discriminator, narrowed:** the mining handlers (`m`/`w`/`Q8`) receive
+  an object whose `J` is `undefined` in d8 (the six errors are `reading '345' of
+  undefined`), versus the core in Blink. The emitter-dump's `self=[]` calls show
+  the VM hands *some* emitter calls non-core objects too - the handler-binding
+  object is the open question. `bgpatch`'s handlers hunk (which finds the
+  handler-table install) fails on this build's shape ("cannot tell bits from
+  flag"), and k1/Ae (the handler chain, sections 104) are eval'd snippets whose
+  inlined copies have not been located in the interp text yet.
+
+Next: locate the handler-table install in the interp text (the fC-equivalent:
+which object each mining handler is bound to), or arm the handler shape the way
+the emitter was armed. If the binding object is the core in d8 too, the
+undefined-J comes from a later write; if it is not, the binding site is the fix
+point for the Node minter.

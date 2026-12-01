@@ -2,17 +2,25 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-118 are this line's evidence). Do not re-derive what is measured. **All four open
-items are now closed**: 0 (the invisible writes, section 110), 1 (tag-99 tail - route
-executed, acceptance met, section 118; the bytes themselves are cosmetic), 2 (the
-constants are build-baked, section 111), 3 (the offline minter is dead - the live
-request proved the nonce is bound, section 117).
+(97-119 are this line's evidence). Do not re-derive what is measured. The four original open
+items are closed (0: section 110, 1: 118, 2: 111, 3: 117). The live goal since section 119 is the
+**Node minter**: run the VM itself in d8/Node so it mints a trusted-length token - the standing gap
+is the mining handlers' receiver object (section 119).
 
 ## The target, and where it stands
 
-**Target: a trusted token without a browser.** The shipped path (real Chrome over CDP,
-`bgr_sidecar.py`) works and is *not* the goal. The browserless engines (`node:vm`, d8) mint a token in
-the degraded regime.
+**Target (live goal, section 119): a Node minter** - the VM itself mints a
+trusted-length token in d8/Node, no browser. The shipped path (real Chrome over
+CDP, `bgr_sidecar.py`) works and is *not* the goal. The browserless engines
+(d8, node:vm) mint in the degraded regime. What ﾧ119 measured so far: the core
+is intact (self-slot present, 509-entry table), the keystream seed is
+byte-identical to Blink's, the mint still degrades (2956 chars), the d8
+inspector route is dead, and the discriminator is the object the mining
+handlers receive (undefined-J in d8 vs the core in Blink).
+
+**Offline assembly is closed (section 117):** a re-randomised trusted token is
+echoed - the service binds the nonce - so no token can be assembled outside the
+VM. The Node minter is the only open direction.
 
 * Trusted (Chrome): 1411-1437 chars, inside the trusted 1405-1447 band.
 * Browserless (node **and** d8, same material): **3019 chars / 2264 B**, identical in both.
@@ -188,6 +196,8 @@ sidecar (real Chrome over CDP) stays the only signer.
 | `research/probe_head.py` | btoa hook in every execution context: head bytes + deep VM field dump (item 2) + seed-field read (item 3) |
 | `research/probe_seed.py` | arms the emitter's definition snippet; captures the seed + pins wL/ps/Nj empirically at the pause |
 | `research/keystream_check.py` | Python replication of Nj/wL (matches the VM); seed-based decryption of captured tokens (framing still open) |
+| `research/d8_mint.js --env dumpemit` | d8: text-level dump at the emitter's body (inlined copy runs) - the core's self-slot / seed per call; measured the seed identical to Blink (section 119) |
+| `research/parse_d8.py` | parses d8_mint's JSON output |
 | `d8_mint.js` + `[EVALSM]` | the VM's own evals in full on the build host - the emitter `Wu`, the keystream seed, the RNG filler, all at source (item 3) |
 | `node_mint.mjs --arm-delay/--btoa-dump` | arm window / stack read at btoa (section 97: both negative) |
 
