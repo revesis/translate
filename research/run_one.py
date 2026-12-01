@@ -53,7 +53,9 @@ JS = r"""(async () => {
   for (const w of realms) { try { if (w.__ixlog && w.__ixlog.length > ix.length) ix = w.__ixlog; } catch (e) {} }
   return JSON.stringify({tok: tok.length, tokstr: tok, ip: vm.__ip || [], rd: vm.__rd || [], rv: vm.__rv || [],
                          wr: vm.__wr || [], hn: vm.__hn || {}, fr: vm.__fr || [],
-                         hr: vm.__hr || {}, em: vm.__em || [], ix: ix,
+                         hr: vm.__hr || {}, em: vm.__ixlog || vm.__em || [], ix: ix,
+                         acc: vm.__acc || 0,
+                         acclog: ((vm && vm.__acclog) || []).slice(0, 60),
                          V: vm.V || vm.U || vm.j || null});
 })()"""
 

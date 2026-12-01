@@ -115,32 +115,51 @@ def find_name(s: str, upto: int, vm: str):
     return best[0], best[1], best[2], brace_end(s, best[2])
 
 
-def patch_emit(src, info_emit):
-    """Hook the byte emitters; usable on its own (a load whose reader anchors do not match)."""
-    # The byte emitters are the only functions that XOR the per-field keystream while appending
-    # (`e.push(e.Tu[i&7]^byte)`), and they come in two argument orders:
-    #   ax(fieldId, data, vm)   body: if(vm.C==vm) ... w(vm, fieldId)
-    #   qj(vm, data, fieldId)   body: while(vm.C==vm) ... z(fieldId, vm)
-    # Logging (fieldId, data length, first byte) per call shows the token being assembled.
+def _emit_log_call(vm_arg, fid_arg, data_arg, flag_arg):
+    """One log statement; every field is derived from names, never from a build's ids.
+
+    The sink is the VM instance (`vm.__ixlog`), never `window`: the patched text runs
+    in a realm the page may not be able to enumerate, but the VM object is shared
+    by reference, so the log is reachable from whichever realm holds `__vmref`.
+    The `__vmref` publish stays because emit-only runs have no boot hunk and
+    run_one's realm walk needs it to find the instance."""
+    return ("(window.__vmref=window.__vmref||" + vm_arg + "),(" + vm_arg
+            + ".__ixlog=" + vm_arg + ".__ixlog||[]).push([" + fid_arg + ",("
+            + data_arg + "&&" + data_arg + ".length)|0,(" + data_arg
+            + "&&" + data_arg + "[0])|0,(" + vm_arg + ".__rv||[]).length,"
+            "(" + data_arg + "&&" + data_arg + ".length<=16?Array.prototype.slice.call("
+            + data_arg + ",0,16):null),(" + data_arg + "&&" + data_arg
+            + ".length<=4096?btoa(String.fromCharCode.apply(null,Array.prototype.slice.call("
+            + data_arg + ",0,4096))):null),("
+            + ((flag_arg + "&255") if flag_arg else "0") + ")|0]);")
+
+
+def _emit_acc_call(vm_arg, id_arg):
+    """Entry counter + field-id log at the top of the field accessor: the acceptance
+    test (non-zero on a run that also produced emissions) proves the instrumentation
+    path is live; the id log attributes every read to its field (the tag-99 tail
+    bytes' field is findable among them)."""
+    return ("(" + vm_arg + ".__acc=((" + vm_arg + ".__acc||0)+1)),("
+            + vm_arg + ".__acclog=" + vm_arg + ".__acclog||[]).push(["
+            + id_arg + "|0]);")
+
+
+def detect_emit(src, info_emit):
+    """Find the emitters and the field accessor; return injection sites (no mutation).
+
+    Split from `inject_emit` so a load can be scanned without patching it, and so the
+    accessor - the one function every field read passes through, and where the tag-99
+    tail bytes land (section 46: direct index assignment, not an emitter call) - is
+    found in the same pass as the emitters it feeds."""
     info_emit.setdefault("sites", [])
+    sites = info_emit["sites"]
 
     def log_call(vm_arg, fid_arg, data_arg, flag_arg):
-        """One log statement; every field is derived from names, never from a build's ids."""
-        # the boot hunk is what normally exposes the instance as `window.__vmref`; emit-only runs
-        # have no boot hunk, so the first emit publishes it too (idempotent, one comparison)
-        return ("(window.__vmref=window.__vmref||" + vm_arg + "),("
-                + "(" + vm_arg + ".__em=" + vm_arg + ".__em||[]).push([" + fid_arg + ",("
-                + data_arg + "&&" + data_arg + ".length)|0,(" + data_arg
-                + "&&" + data_arg + "[0])|0,(" + vm_arg + ".__rv||[]).length,"
-                "(" + data_arg + "&&" + data_arg + ".length<=16?Array.prototype.slice.call("
-                + data_arg + ",0,16):null),(" + data_arg + "&&" + data_arg
-                + ".length<=4096?btoa(String.fromCharCode.apply(null,Array.prototype.slice.call("
-                + data_arg + ",0,4096))):null),("
-                + ((flag_arg + "&255") if flag_arg else "0") + ")|0]));")
+        return _emit_log_call(vm_arg, fid_arg, data_arg, flag_arg)
 
     # ---- shape B: the state-machine emitters (EON, pBm, SnVl) -------------------------
     #   y4=function(fid, data, vm, flag, ...){if(vm.W==vm){{buf=acc(vm,fid), ...},
-    #        flag&&push(<obfuscated flag&255>), i=0,n=data.length;while(i<n)push(data[i])}}
+    #        flag&&push(<obfuscated flag&255>), i=0,n=data.length;while(i<n)push(data[i]}}
     # No `.C==` guard, and the flag expression is obfuscated differently per build
     # (`255-~(J&255)+-256`, `-1-~q-(q^255)+(~q&255)`, ...), so nothing about it is matched
     # literally. The anchor is the byte loop itself, and the flag push is the `X&&P(...)` call
@@ -170,7 +189,8 @@ def patch_emit(src, info_emit):
     a_heads = {m.start() for m in cands_a}
 
     acc_names = set()
-    shape_b, seen_b = [], set()
+    acc_vm = {}
+    seen_b = set()
     for mloop in re.finditer(r"(\w+)\((\w+)\[\w+\]\)", src):
         pushvar, data_arg = mloop.group(1), mloop.group(2)
         back_start = max(0, mloop.start() - 500)
@@ -203,20 +223,18 @@ def patch_emit(src, info_emit):
             continue
         vm_arg = mvm.group(1)
         acc_names.add(macc.group(1))
+        acc_vm[macc.group(1)] = vm_arg
         a1, a2 = macc.group(2), macc.group(3)
         fid_arg = a2 if a1 == vm_arg else (a1 if a2 == vm_arg else None)
         if not fid_arg:
             continue
         seen_b.add(head.start())
-        shape_b.append((head.end(), head.group(1), vm_arg, fid_arg, data_arg, flag_arg))
-    for at, fn, vm_arg, fid_arg, data_arg, flag_arg in reversed(shape_b):
-        src = src[:at] + log_call(vm_arg, fid_arg, data_arg, flag_arg) + src[at:]
-        info_emit["sites"].append({"fn": fn, "shape": "state", "vm": vm_arg,
-                                   "field": fid_arg, "data": data_arg, "flag": flag_arg})
+        sites.append({"kind": "emit-body", "fn": head.group(1), "vm": vm_arg,
+                      "field": fid_arg, "data": data_arg, "flag": flag_arg,
+                      "at": head.end()})
 
     # ---- shape A: the Fhxs emitters (guard first, obfuscated flag push) ----------------
-    # reverse order: each injection shifts the text, and these offsets are from the pre-patch string
-    for m in reversed(cands_a):
+    for m in cands_a:
         ps = [x.strip() for x in m.group(2).split(",")]
         if len(ps) < 3:
             continue
@@ -226,6 +244,7 @@ def patch_emit(src, info_emit):
         macc = re.search(r"(?:w|z)\((\w+),(\w+)\)", body)
         if macc:
             acc_names.add(macc.group(0).split("(")[0])
+            acc_vm[macc.group(0).split("(")[0]] = vm_arg
             a1, a2 = macc.group(1), macc.group(2)
             fid_arg = a2 if a1 == vm_arg else a1
         else:
@@ -236,27 +255,75 @@ def patch_emit(src, info_emit):
         # (the expression is `J&255` written obfuscated). That byte is the "stray" between
         # chunks of section 38, so the flag is logged and the accounting closes.
         flag_arg = None
-        mflag = re.search(r"(\w+)&&\w+\(255-~\(\1&255\)\+-256\)", src[m.end():m.end() + 800])
+        mflag = re.search(r"(\w+)&&\w+\(255-\~\(\1&255\)\+-256\)", src[m.end():m.end() + 800])
         if mflag:
             flag_arg = mflag.group(1)
-        inject = log_call(vm_arg, fid_arg, data_arg, flag_arg)
         if src[m.end():m.end() + 1] == "{":
-            # inside the loop/if body: `while(vm.C==vm){(log); ...original }`
-            at = m.end() + 1
-            src = src[:at] + inject + src[at:]
+            sites.append({"kind": "emit-body", "fn": m.group(1), "vm": vm_arg,
+                         "field": fid_arg, "data": data_arg, "flag": flag_arg,
+                         "at": m.end() + 1})
         else:
             # no braces (`if(vm.C==vm)for(...)`): fold the log into the condition instead of
             # inserting before the body, which would change what the loop iterates over
             mcond = re.search(r"\(\w+\.C==\w+\)$", m.group(0))
             cond = mcond.group(0)[1:-1]
-            at = m.start() + m.group(0).rindex(cond)
-            src = (src[:at] + "(" + inject.rstrip(";") + "," + cond + ")"
-                   + src[at + len(cond):])
-        info_emit["sites"].append({"fn": m.group(1), "shape": "guard", "params": ps[:4],
-                                   "vm": vm_arg, "field": fid_arg, "data": data_arg,
-                                   "flag": flag_arg})
+            sites.append({"kind": "emit-cond", "fn": m.group(1), "vm": vm_arg,
+                         "field": fid_arg, "data": data_arg, "flag": flag_arg,
+                         "cond": cond,
+                         "at": m.start() + m.group(0).rindex(cond)})
 
-    return src
+    # ---- the field accessor: its entry counter is the acceptance test (item 1) ----
+    # Two independent detections, deduped by name: (1) the body-throw shape
+    # `if((z=F.j[y],z)===void 0)throw[sn,30,y]` - the table name and the exact
+    # shape rotate per load, so this alone is flaky; (2) the emitter's own call
+    # `a(423,F)` - a function called with a numeric literal (the field id) and
+    # the core, whose body reads the core's field table. (2) is the anchor: the
+    # ids are numbers, nothing else in the interpreter is called that way.
+    acc_count = {}
+    def add_acc(acc, vm_arg, at, id_arg="y"):
+        if acc in acc_count:
+            return
+        acc_count[acc] = vm_arg
+        sites.append({"kind": "accessor", "fn": acc, "vm": vm_arg, "id": id_arg,
+                      "at": at})
+
+    for m in re.finditer(r"(\w+)=function\(([^)]*)\)\{[^}]{0,200}?void 0\)throw", src):
+        tm = re.search(r"(\w+)=(\w+)\.(\w+)\[\w+\]", m.group(0))
+        vm_arg = tm.group(2) if tm else None
+        ps = [x.strip() for x in m.group(2).split(",") if x.strip()]
+        if vm_arg is None:
+            vm_arg = next((x for x in ps if x in acc_vm.values()), ps[0] if ps else "x")
+        add_acc(m.group(1), vm_arg, m.end(), ps[0] if ps else "y")
+
+    for m in re.finditer(r"(?:^|[,;{(])([a-z]\w*)\((\d{1,4}),(\w+)\)", src):
+        acc = m.group(1)
+        at = src.find(acc + "=function")
+        if at < 0:
+            continue
+        head = src[at:at + 400]
+        if not re.search(r"=\w+\.\w+\[\w+\]", head):
+            continue
+        hm = re.match(r"\w+=function\(([^)]*)\)\{", head)
+        if not hm:
+            continue
+        ps = [x.strip() for x in hm.group(1).split(",") if x.strip()]
+        add_acc(acc, m.group(3), at + hm.end(), ps[0] if ps else "y")
+    return sites
+
+
+def inject_emit(src, sites):
+    """Apply the detected sites; reverse order, each injection shifts the text."""
+    out = src
+    for s in sorted(sites, key=lambda x: x["at"], reverse=True):
+        if s["kind"] == "accessor":
+            out = out[:s["at"]] + _emit_acc_call(s["vm"], s["id"]) + out[s["at"]:]
+        elif s["kind"] == "emit-cond":
+            inject = _emit_log_call(s["vm"], s["field"], s["data"], s["flag"])
+            out = (out[:s["at"]] + "(" + inject.rstrip(";") + "," + s["cond"] + ")"
+                   + out[s["at"] + len(s["cond"]):])
+        else:
+            out = out[:s["at"]] + _emit_log_call(s["vm"], s["field"], s["data"], s["flag"]) + out[s["at"]:]
+    return out
 
 
 def patch(src: str, entry=True, ret=True, boot=True, sweep=False, blockcache=False,
@@ -271,7 +338,8 @@ def patch(src: str, entry=True, ret=True, boot=True, sweep=False, blockcache=Fal
     if emit and not any((entry, ret, boot, sweep, blockcache, writes, killswitch, canary, post,
                          kinds, loop, handlers, fieldread)):
         info = {"sites": []}
-        src = patch_emit(src, info)
+        detect_emit(src, info)
+        src = inject_emit(src, info["sites"])
         if "window.__MINE=1;" not in src:
             src = src + "window.__MINE=1;"
         return src, info
@@ -660,7 +728,8 @@ def patch(src: str, entry=True, ret=True, boot=True, sweep=False, blockcache=Fal
 
     if emit:
         info_emit = {"sites": []}
-        src = patch_emit(src, info_emit)
+        detect_emit(src, info_emit)
+        src = inject_emit(src, info_emit["sites"])
 
 
     # marker: proves the copy the page is running is *this* text. Some loads end up executing

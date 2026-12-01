@@ -2,9 +2,11 @@
 
 Written for a fresh session that continues the botguard work. Read this first, then
 `docs/token-format.md` (one-page format spec), then the referenced sections of `docs/botguard-notes.md`
-(97-117 are this line's evidence). Do not re-derive what is measured. The open
-items are closed except item 1 (tag-99 tail, cosmetic, low value). Item 3's live
-request was approved and run (section 117): the offline minter is dead.
+(97-118 are this line's evidence). Do not re-derive what is measured. **All four open
+items are now closed**: 0 (the invisible writes, section 110), 1 (tag-99 tail - route
+executed, acceptance met, section 118; the bytes themselves are cosmetic), 2 (the
+constants are build-baked, section 111), 3 (the offline minter is dead - the live
+request proved the nonce is bound, section 117).
 
 ## The target, and where it stands
 
@@ -134,17 +136,19 @@ cross-realm sink).
 **Trap.** Never observe by patching an eval site or any interp text you then measure (sections 65, 83).
 The only non-perturbing window is engine-level (the d8 hooks above).
 
-## Item 1 - the five bytes at the end of the tag-99 record (low value)
+## Item 1 - the five bytes at the end of the tag-99 record (route done, acceptance met)
 
 Tag-99 is `len16 + field(F)`; the first four bytes are `RNG(4)`, the last five arrive by direct index
 assignment and are not `Math.random` / `+new Date` (sections 41-46). Dead ends, do not re-run: any
 `Math.random` site pinned, all `+new Date` pinned, pinning `performance.now` (degrades to a 33-char
-error token), a field-buffer `Proxy` (inert), wrapping the slot by name (wrong copy). The live route:
-refactor `research/bgpatch.py:patch_emit` into `detect(src)->sites` / `inject(src,sites)`, wrap the
-emitter's own call expression, and put the log sink on the **VM instance** (`vm.__ixlog`), never
-`window`. Acceptance: an entry counter at the top of the accessor must read non-zero on a run that also
-produced emissions. **Value: low - these bytes affect no trust decision; if two attempts fail, close it
-and return to item 0.**
+error token), a field-buffer `Proxy` (inert), wrapping the slot by name (wrong copy). The live route
+was executed (section 118): `bgpatch.py:patch_emit` refactored into `detect_emit` / `inject_emit`,
+the emit log's sink moved onto the VM instance (`vm.__ixlog`), and the field accessor - found by
+the emitter's own `a(423,F)` call shape - carries an entry counter (`vm.__acc`) plus a field-id
+log (`vm.__acclog`). Acceptance met: `acc: 269` non-zero on a run with 25 emissions. The five
+bytes themselves stay uncaught (direct index assignment, invisible to the accessor); catching them
+needs the emitter's data-buffer index writes. **Value: cosmetic - these bytes affect no trust
+decision (section 46's own conclusion); the line is closed.**
 
 ## Item 2 - where the per-load constants come from (ANSWERED, section 111)
 

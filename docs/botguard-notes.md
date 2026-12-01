@@ -4838,3 +4838,38 @@ only inside a mint the VM itself performs. The research line's practical
 conclusion is unchanged and now fully evidenced: `bgr_sidecar.py` (real Chrome
 over CDP) is the only working signer; replay of a fresh mint is what the
 shipped sidecar does; a browserless/offline minter is closed.
+
+## 118. Item 1's live route: the emit hunk refactored into detect/inject, the sink
+moved onto the VM instance, the accessor counter reads non-zero (acceptance met)
+
+`bgpatch.py:patch_emit` was one function that detected and patched in a single
+pass, logged to `window.__vmref.__em`, and knew nothing about the field accessor.
+Refactored (the handoff's route for item 1):
+
+* `detect_emit(src, info)` returns the injection sites without mutating; the
+  accessor is found in the same pass - by two independent shapes, deduped by name:
+  the body throw `if((z=F.j[y],z)===void 0)throw[sn,30,y]` (flaky per load - the
+  shape rotates) and the emitter's own call `a(423,F)` - a function called with
+  a numeric literal (the field id) whose body reads the core's field table. On
+  build rvBDnlUB the second shape finds `Wu` (the emitter), `a` and `v` (the
+  accessors) exactly;
+* `inject_emit(src, sites)` applies them in reverse offset order;
+* the emit log's sink is `vm.__ixlog` - a property on the VM instance, never
+  `window` (the writes hunk already used that pattern, line 447's comment); the
+  `__vmref` publish stays for run_one's realm walk;
+* the accessor gets an entry counter (`vm.__acc`) plus a field-id log
+  (`vm.__acclog`, ids coerced with `|0` - a raw push cycles: the id is
+  sometimes the wrapper object).
+
+Acceptance run (`run_one.py`, emit-only, build DlcvOMUqckxR9Z_V):
+`acc: 269` (non-zero), `em: 25` (emissions produced), `acclog` 60 entries
+with the field ids read (291, 3, 355, 25, 279, ...). The mint lands in the
+degraded branch (808 chars - the accessor instrumentation's overhead), which
+does not matter for the acceptance.
+
+What this leaves for item 1: the instrumentation path is proven live at the
+accessor, and every field read is now attributable to its id. The tag-99 tail
+bytes themselves arrive by direct index assignment (section 46), which the
+accessor does not see - catching them needs the emitter's data-buffer index
+writes, one more instrumentation step whose value is cosmetic (the bytes affect
+no trust decision, section 46's own conclusion).
